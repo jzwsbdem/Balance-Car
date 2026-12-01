@@ -1,46 +1,38 @@
 #include "PID.h"
 #include <math.h>
 
-static float PIDClamp(float value, float minimum, float maximum)
+static float PIDLimit(float value, float limit)
 {
-    if (value < minimum)
-        return minimum;
+    if (value > limit)
+        return limit;
 
-    if (value > maximum)
-        return maximum;
+    if (value < -limit)
+        return -limit;
 
     return value;
 }
 
 static uint8_t PIDConfigValid(const PID* pid)
 {
-    return isfinite(pid->kP) && isfinite(pid->kI) && isfinite(pid->kD) &&
-           isfinite(pid->outputMin) && isfinite(pid->outputMax) &&
-           isfinite(pid->integralMin) && isfinite(pid->integralMax) &&
-           pid->outputMin <= pid->outputMax && pid->integralMin <= pid->integralMax;
-}
-
-uint8_t PIDInit(PID* pid, float kP, float kI, float kD,
-                float outputMin, float outputMax, float integralMin, float integralMax)
-{
     if (!pid)
         return 0;
 
-    *pid = (PID){0};
-    pid->kP = kP;
-    pid->kI = kI;
-    pid->kD = kD;
-    pid->outputMin = outputMin;
-    pid->outputMax = outputMax;
-    pid->integralMin = integralMin;
-    pid->integralMax = integralMax;
+    if (!isfinite(pid->kp) || !isfinite(pid->ki) || !isfinite(pid->kd))
+        return 0;
 
+    if (!isfinite(pid->outputLimit) || !isfinite(pid->integralLimit))
+        return 0;
+
+    return pid->outputLimit > 0 && pid->integralLimit >= 0;
+}
+
+uint8_t PIDInit(PID* pid)
+{
     if (!PIDConfigValid(pid))
         return 0;
 
-    pid->initialized = 1;
     PIDReset(pid);
-
+    pid->integralEnabled = 1;
     return 1;
 }
 
@@ -50,75 +42,111 @@ void PIDReset(PID* pid)
         return;
 
     pid->integral = 0.0f;
-    pid->previousFeedback = 0.0f;
-    pid->hasPrevious = 0;
     pid->output = 0.0f;
-
-    if (pid->initialized && PIDConfigValid(pid))
-    {
-        if (pid->kI != 0.0f)
-            pid->integral = PIDClamp(0.0f, pid->integralMin, pid->integralMax);
-
-        pid->output = PIDClamp(0.0f, pid->outputMin, pid->outputMax);
-    }
 }
 
-float PIDCalculate(PID* pid, float target, float feedback, float dt)
+void PIDSetIntegralEnabled(PID* pid, uint8_t enabled)
 {
-    float error, proportional, derivative = 0.0f;
-    float previousIntegral, integral, base, output;
+    if (!pid)
+        return;
 
-    if (!pid || !pid->initialized)
-        return 0.0f;
+    pid->integralEnabled = enabled != 0;
+}
 
-    if (!PIDConfigValid(pid) || !isfinite(target) || !isfinite(feedback) ||
-        !isfinite(dt) || dt <= 0.0f || !isfinite(pid->integral) ||
-        (pid->hasPrevious && !isfinite(pid->previousFeedback)))
-        return pid->output;
+uint8_t PIDSetGains(PID* pid, float kp, float ki, float kd)
+{
+    if (!pid || !isfinite(kp) || !isfinite(ki) || !isfinite(kd))
+        return 0;
 
-    error = target - feedback;
-    proportional = pid->kP * error;
+    pid->kp = kp;
+    pid->ki = ki;
+    pid->kd = kd;
 
-    if (pid->hasPrevious && pid->kD != 0.0f)
-        derivative = -pid->kD * ((feedback - pid->previousFeedback) / dt);
+    if (ki == 0.0f)
+        pid->integral = 0.0f;
 
-    if (!isfinite(error) || !isfinite(proportional) || !isfinite(derivative))
-        return pid->output;
+    return 1;
+}
 
-    previousIntegral = pid->kI == 0.0f ? 0.0f :
-        PIDClamp(pid->integral, pid->integralMin, pid->integralMax);
-    integral = previousIntegral;
+uint8_t PIDSetLimits(PID* pid, float outputLimit, float integralLimit)
+{
+    if (!pid || !isfinite(outputLimit) || !isfinite(integralLimit))
+        return 0;
 
-    if (pid->kI != 0.0f)
+    if (outputLimit <= 0.0f || integralLimit < 0.0f)
+        return 0;
+
+    if (!isfinite(pid->integral) || !isfinite(pid->output))
+        return 0;
+
+    pid->outputLimit = outputLimit;
+    pid->integralLimit = integralLimit;
+    pid->integral = PIDLimit(pid->integral, integralLimit);
+    pid->output = PIDLimit(pid->output, outputLimit);
+
+    return 1;
+}
+
+uint8_t PIDUpdate(PID* pid, float error, float feedbackRate, float dt)
+{
+    float p;
+    float i;
+    float d;
+    float previousIntegral;
+    float base;
+    float output;
+
+    if (!PIDConfigValid(pid))
+        return 0;
+
+    if (!isfinite(error) || !isfinite(feedbackRate) || !isfinite(dt) || dt <= 0.0f)
+        return 0;
+
+    if (!isfinite(pid->integral))
+        return 0;
+
+    p = pid->kp * error;
+    d = -pid->kd * feedbackRate;
+
+    if (!isfinite(p) || !isfinite(d))
+        return 0;
+
+    previousIntegral = 0.0f;
+    i = 0.0f;
+
+    if (pid->ki != 0.0f)
     {
-        integral += pid->kI * error * dt;
+        previousIntegral = PIDLimit(pid->integral, pid->integralLimit);
+        i = previousIntegral;
 
-        if (!isfinite(integral))
-            return pid->output;
+        if (pid->integralEnabled)
+            i += pid->ki * error * dt;
 
-        integral = PIDClamp(integral, pid->integralMin, pid->integralMax);
+        if (!isfinite(i))
+            return 0;
+
+        i = PIDLimit(i, pid->integralLimit);
     }
 
-    base = proportional + derivative;
-    output = base + integral;
+    base = p + d;
+    output = base + i;
 
     if (!isfinite(base) || !isfinite(output))
-        return pid->output;
+        return 0;
 
-    if (output > pid->outputMax && integral > previousIntegral)
-        integral = PIDClamp(pid->outputMax - base, previousIntegral, integral);
-    else if (output < pid->outputMin && integral < previousIntegral)
-        integral = PIDClamp(pid->outputMin - base, integral, previousIntegral);
+    /* 保留到达输出边界的积分变化，不继续向饱和方向累积。 */
+    if (output > pid->outputLimit && i > previousIntegral)
+        i = fmaxf(previousIntegral, fminf(i, pid->outputLimit - base));
+    else if (output < -pid->outputLimit && i < previousIntegral)
+        i = fminf(previousIntegral, fmaxf(i, -pid->outputLimit - base));
 
-    output = base + integral;
+    output = base + i;
 
     if (!isfinite(output))
-        return pid->output;
+        return 0;
 
-    pid->integral = integral;
-    pid->previousFeedback = feedback;
-    pid->hasPrevious = 1;
-    pid->output = PIDClamp(output, pid->outputMin, pid->outputMax);
+    pid->integral = i;
+    pid->output = PIDLimit(output, pid->outputLimit);
 
-    return pid->output;
+    return 1;
 }

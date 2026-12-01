@@ -23,3 +23,7 @@ void OLEDShowNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t number
 void OLEDShowSignedNum(const OLED* oled, uint8_t line, uint8_t column, int32_t number, uint8_t length);
 void OLEDShowHexNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t number, uint8_t length);
 void OLEDShowBinNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t number, uint8_t length);
+
+void OLEDSlideCaptureSource(const OLED* oled);
+void OLEDSlideCaptureTarget(const OLED* oled);
+void OLEDSlideCompose(const OLED* oled, uint8_t offset, uint8_t right);
