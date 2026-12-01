@@ -8,13 +8,12 @@ static uint8_t MotorValid(const Motor* motor)
 
 static uint8_t MotorSetDirection(const Motor* motor, GPIO_PinState in1, GPIO_PinState in2)
 {
-    uint8_t currentIn1 = (motor->in1Port->ODR & motor->in1Pin) != 0;
-    uint8_t currentIn2 = (motor->in2Port->ODR & motor->in2Pin) != 0;
+    uint8_t isIn1High = (motor->in1Port->ODR & motor->in1Pin) != 0;
+    uint8_t isIn2High = (motor->in2Port->ODR & motor->in2Pin) != 0;
 
-    if (currentIn1 == (in1 == GPIO_PIN_SET) && currentIn2 == (in2 == GPIO_PIN_SET))
+    if (isIn1High == (in1 == GPIO_PIN_SET) && isIn2High == (in2 == GPIO_PIN_SET))
         return 1;
 
-    /* Zero must reach the active compare before changing bridge direction. */
     if (!PWMClear(motor->pwm))
         return 0;
 
@@ -36,7 +35,7 @@ uint8_t MotorStart(const Motor* motor)
     if (!MotorValid(motor))
         return 0;
 
-    if (motor->pwm->started)
+    if (motor->pwm->isStarted)
         return 1;
 
     if (!MotorSetDirection(motor, GPIO_PIN_SET, GPIO_PIN_SET))
@@ -58,7 +57,9 @@ uint8_t MotorBrake(const Motor* motor)
     if (!MotorValid(motor) || !PWMClear(motor->pwm))
         return 0;
 
-    return MotorSetDirection(motor, GPIO_PIN_SET, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(motor->in1Port, motor->in1Pin, GPIO_PIN_SET);
+    HAL_GPIO_WritePin(motor->in2Port, motor->in2Pin, GPIO_PIN_SET);
+    return 1;
 }
 
 uint8_t MotorStop(const Motor* motor)
@@ -68,7 +69,7 @@ uint8_t MotorStop(const Motor* motor)
 
 uint8_t MotorCoast(const Motor* motor)
 {
-    if (!MotorValid(motor) || !motor->pwm->started)
+    if (!MotorValid(motor) || !motor->pwm->isStarted)
         return 0;
 
     if (!MotorSetDirection(motor, GPIO_PIN_RESET, GPIO_PIN_RESET))
@@ -81,7 +82,7 @@ uint8_t MotorSetDuty(const Motor* motor, float duty)
 {
     uint32_t compare;
 
-    if (!MotorValid(motor) || !motor->pwm->initialized || !motor->pwm->started || !isfinite(duty))
+    if (!MotorValid(motor) || !motor->pwm->isInitialized || !motor->pwm->isStarted || !isfinite(duty))
         return 0;
 
     if (duty > 100.0f)
@@ -92,7 +93,7 @@ uint8_t MotorSetDuty(const Motor* motor, float duty)
     if (duty == 0.0f)
         return MotorStop(motor);
 
-    if (motor->invertDir)
+    if (motor->isDirInverted)
         duty = -duty;
 
     if (!MotorSetDirection(motor, duty > 0 ? GPIO_PIN_SET : GPIO_PIN_RESET, duty > 0 ? GPIO_PIN_RESET : GPIO_PIN_SET))

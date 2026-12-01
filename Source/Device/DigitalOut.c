@@ -3,16 +3,15 @@
 
 void DigitalOutInit(const DigitalOut* device)
 {
-    /* GPIO mode/clock is configured exclusively by CubeMX. */
     DigitalOutSet(device, 0);
 }
 
-void DigitalOutSet(const DigitalOut* device, uint8_t on)
+void DigitalOutSet(const DigitalOut* device, uint8_t isOn)
 {
     if (!device || !device->port || !device->pin)
         return;
 
-    HAL_GPIO_WritePin(device->port, device->pin, (!!on == !!device->activeHigh) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(device->port, device->pin, (!!isOn == !!device->isActiveHigh) ? GPIO_PIN_SET : GPIO_PIN_RESET);
 }
 
 void DigitalOutReverse(const DigitalOut* device)

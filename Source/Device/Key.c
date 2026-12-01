@@ -2,24 +2,24 @@
 #include "Scheduler.h"
 #include "Timer.h"
 
-enum
-{
-    keyMaxCount = 8,
-    keyDebounceMs = 20
-};
+#define KEY_MAX_COUNT 8U
+#define KEY_DEBOUNCE_MS 20U
 
-static Key* keys[keyMaxCount];
+static Key* keys[KEY_MAX_COUNT];
+
+static uint8_t KeyRegisterInstance(Key* key);
+static void KeyScanOne(Key* key, uint32_t now);
 
 uint8_t KeyInit(Key* key)
 {
     if (!key || !key->port || !key->pin)
         return 0;
 
-    key->sampledPressed = 0;
-    key->stablePressed = 0;
-    key->pressedEvent = 0;
-    key->releasedEvent = 0;
-    key->sampleChangedAt = GetTimerTick();
+    key->isSampledPressed = 0;
+    key->isStablePressed = 0;
+    key->isPressPending = 0;
+    key->isReleasePending = 0;
+    key->sampleChangedTick = TimerGetTick();
 
     if (!KeyRegisterInstance(key))
         return 0;
@@ -30,9 +30,9 @@ uint8_t KeyInit(Key* key)
 void KeyScanTask()
 {
     uint8_t i;
-    uint32_t now = GetTimerTick();
+    uint32_t now = TimerGetTick();
 
-    for (i = 0; i < keyMaxCount; i++)
+    for (i = 0; i < KEY_MAX_COUNT; i++)
     {
         if (keys[i])
             KeyScanOne(keys[i], now);
@@ -41,44 +41,44 @@ void KeyScanTask()
 
 uint8_t KeyIsPressed(const Key* key)
 {
-    return key ? key->stablePressed : 0;
+    return key ? key->isStablePressed : 0;
 }
 
-uint8_t KeyIsPressedEvent(Key* key)
+uint8_t KeyTakePressed(Key* key)
 {
-    uint8_t event;
+    uint8_t isPending;
 
     if (!key)
         return 0;
 
-    event = key->pressedEvent;
-    key->pressedEvent = 0;
-    return event;
+    isPending = key->isPressPending;
+    key->isPressPending = 0;
+    return isPending;
 }
 
-uint8_t KeyIsReleased(Key* key)
+uint8_t KeyTakeReleased(Key* key)
 {
-    uint8_t event;
+    uint8_t isPending;
 
     if (!key)
         return 0;
 
-    event = key->releasedEvent;
-    key->releasedEvent = 0;
-    return event;
+    isPending = key->isReleasePending;
+    key->isReleasePending = 0;
+    return isPending;
 }
 
-uint8_t KeyRegisterInstance(Key* key)
+static uint8_t KeyRegisterInstance(Key* key)
 {
     uint8_t i;
 
-    for (i = 0; i < keyMaxCount; i++)
+    for (i = 0; i < KEY_MAX_COUNT; i++)
     {
         if (keys[i] == key)
             return 1;
     }
 
-    for (i = 0; i < keyMaxCount; i++)
+    for (i = 0; i < KEY_MAX_COUNT; i++)
     {
         if (!keys[i])
         {
@@ -90,29 +90,28 @@ uint8_t KeyRegisterInstance(Key* key)
     return 0;
 }
 
-void KeyScanOne(Key* key, uint32_t now)
+static void KeyScanOne(Key* key, uint32_t now)
 {
     GPIO_PinState level;
-    uint8_t pressed;
-
-    if (!key || !key->port || !key->pin)
-        return;
+    uint8_t isPressed;
 
     level = HAL_GPIO_ReadPin(key->port, key->pin);
-    pressed = key->activeHigh ? (level == GPIO_PIN_SET) : (level == GPIO_PIN_RESET);
+    isPressed = key->isActiveHigh ? (level == GPIO_PIN_SET) : (level == GPIO_PIN_RESET);
 
-    if (pressed != key->sampledPressed)
+    if (isPressed != key->isSampledPressed)
     {
-        key->sampledPressed = pressed;
-        key->sampleChangedAt = now;
+        key->isSampledPressed = isPressed;
+        key->sampleChangedTick = now;
+        return;
     }
-    else if (pressed != key->stablePressed && now - key->sampleChangedAt >= keyDebounceMs)
-    {
-        if (!key->stablePressed && pressed)
-            key->pressedEvent = 1;
-        else if (key->stablePressed && !pressed)
-            key->releasedEvent = 1;
 
-        key->stablePressed = pressed;
-    }
+    if (isPressed == key->isStablePressed || now - key->sampleChangedTick < KEY_DEBOUNCE_MS)
+        return;
+
+    if (isPressed)
+        key->isPressPending = 1;
+    else
+        key->isReleasePending = 1;
+
+    key->isStablePressed = isPressed;
 }

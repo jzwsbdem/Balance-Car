@@ -11,17 +11,11 @@ static uint8_t optionIndexes[5];
 
 static uint8_t MenuIndexPrev(uint8_t index, uint8_t count)
 {
-    if (count == 0)
-        return 0;
-
     return (index == 0) ? (uint8_t)(count - 1U) : (uint8_t)(index - 1U);
 }
 
 static uint8_t MenuIndexNext(uint8_t index, uint8_t count)
 {
-    if (count == 0)
-        return 0;
-
     return (uint8_t)((index + 1U) % count);
 }
 
@@ -42,7 +36,7 @@ void MenuPageOnEnter(MenuPage page)
         optionIndexes[page - menuPageMode1] = 0;
 }
 
-static MenuPage MenuSelectionPage(MenuKey key, uint8_t fullRedraw)
+static MenuPage MenuSelectionPage(MenuKey key, uint8_t isFullRedraw)
 {
     switch (key)
     {
@@ -53,14 +47,14 @@ static MenuPage MenuSelectionPage(MenuKey key, uint8_t fullRedraw)
         case menuKeyDown: selectionIndex = MenuIndexNext(selectionIndex, 5); break;
     }
 
-    MenuShowList(selectionItems, 5, selectionIndex, fullRedraw);
-    MenuShowTitle("- Selection -", 500, fullRedraw);
+    MenuShowList(selectionItems, 5, selectionIndex, isFullRedraw);
+    MenuShowTitle("- Selection -", 500, isFullRedraw);
     MenuShowSubtitle(selectionDescriptions[selectionIndex], 0);
     MenuShowButtonConfig("DN", "UP", "OK", NULL);
     return menuPageSelection;
 }
 
-static MenuPage MenuModePage(MenuPage page, MenuKey key, uint8_t fullRedraw)
+static MenuPage MenuModePage(MenuPage page, MenuKey key, uint8_t isFullRedraw)
 {
     uint8_t modeIndex = (uint8_t)(page - menuPageMode1);
     uint8_t* index = &optionIndexes[modeIndex];
@@ -73,17 +67,19 @@ static MenuPage MenuModePage(MenuPage page, MenuKey key, uint8_t fullRedraw)
         case menuKeyDown: *index = MenuIndexNext(*index, 5); break;
     }
 
-    MenuShowList(optionItems, 5, *index, fullRedraw);
-    MenuShowTitle(selectionDescriptions[modeIndex], 0, fullRedraw);
+    MenuShowList(optionItems, 5, *index, isFullRedraw);
+    MenuShowTitle(selectionDescriptions[modeIndex], 0, isFullRedraw);
     MenuShowButtonConfig("DN", "UP", NULL, "BK");
     return page;
 }
 
-MenuPage MenuPageProcess(MenuPage page, MenuKey key, uint8_t fullRedraw)
+MenuPage MenuPageProcess(MenuPage page, MenuKey key, uint8_t isFullRedraw)
 {
     if (page == menuPageSelection)
-        return MenuSelectionPage(key, fullRedraw);
-    else if (page >= menuPageMode1 && page < menuPageCount)
-        return MenuModePage(page, key, fullRedraw);
+        return MenuSelectionPage(key, isFullRedraw);
+
+    if (page >= menuPageMode1 && page < menuPageCount)
+        return MenuModePage(page, key, isFullRedraw);
+
     return page;
 }

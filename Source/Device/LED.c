@@ -7,7 +7,7 @@ void LEDInit(const LED* led)
 
 void LEDSet(const LED* led, LEDState state)
 {
-    DigitalOutSet(led, state == LEDOn);
+    DigitalOutSet(led, state == ledOn);
 }
 
 void LEDReverse(const LED* led)

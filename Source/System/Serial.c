@@ -3,14 +3,14 @@
 
 static void SerialKickTx(Serial* device)
 {
-    if (device->txActive || device->txHead == device->txTail)
+    if (device->isTxActive || device->txHead == device->txTail)
         return;
 
     device->txByte = device->txBuffer[device->txTail];
-    device->txActive = 1;
+    device->isTxActive = 1;
 
     if (HAL_UART_Transmit_IT(device->handle, &device->txByte, 1) != HAL_OK)
-        device->txActive = 0;
+        device->isTxActive = 0;
 }
 
 void SerialInit(Serial* device)
@@ -35,8 +35,8 @@ void SerialPoll(Serial* device)
         return;
 
     primask = CriticalEnter();
-    if (!device->rxActive)
-        device->rxActive = HAL_UART_Receive_IT(device->handle, &device->rxByte, 1) == HAL_OK;
+    if (!device->isRxActive)
+        device->isRxActive = HAL_UART_Receive_IT(device->handle, &device->rxByte, 1) == HAL_OK;
     SerialKickTx(device);
     CriticalExit(primask);
 }
@@ -56,7 +56,7 @@ uint8_t SerialReadByte(Serial* device, uint8_t* byte)
     }
 
     *byte = device->rxBuffer[device->rxTail];
-    device->rxTail = (device->rxTail + 1U) % serialBufferSize;
+    device->rxTail = (device->rxTail + 1U) % SERIAL_BUFFER_SIZE;
     CriticalExit(primask);
 
     return 1;
@@ -65,15 +65,15 @@ uint8_t SerialReadByte(Serial* device, uint8_t* byte)
 uint16_t SerialSendArray(Serial* device, const uint8_t* data, uint16_t length)
 {
     uint32_t primask;
-    uint16_t free, index;
+    uint16_t freeBytes, index;
 
     if (!device || !device->handle || !data || !length)
         return 0;
 
     primask = CriticalEnter();
-    free = (device->txTail + serialBufferSize - device->txHead - 1U) % serialBufferSize;
+    freeBytes = (device->txTail + SERIAL_BUFFER_SIZE - device->txHead - 1U) % SERIAL_BUFFER_SIZE;
 
-    if (length > free)
+    if (length > freeBytes)
     {
         device->txRejectedCount++;
         CriticalExit(primask);
@@ -83,7 +83,7 @@ uint16_t SerialSendArray(Serial* device, const uint8_t* data, uint16_t length)
     for (index = 0; index < length; index++)
     {
         device->txBuffer[device->txHead] = data[index];
-        device->txHead = (device->txHead + 1U) % serialBufferSize;
+        device->txHead = (device->txHead + 1U) % SERIAL_BUFFER_SIZE;
     }
 
     SerialKickTx(device);
@@ -99,9 +99,9 @@ uint8_t SerialSendByte(Serial* device, uint8_t byte)
 
 void SerialOnRx(Serial* device)
 {
-    uint16_t next = (device->rxHead + 1U) % serialBufferSize;
+    uint16_t next = (device->rxHead + 1U) % SERIAL_BUFFER_SIZE;
 
-    device->rxActive = 0;
+    device->isRxActive = 0;
 
     if (next == device->rxTail)
         device->rxOverflowCount++;
@@ -116,8 +116,8 @@ void SerialOnRx(Serial* device)
 
 void SerialOnTx(Serial* device)
 {
-    device->txTail = (device->txTail + 1U) % serialBufferSize;
-    device->txActive = 0;
+    device->txTail = (device->txTail + 1U) % SERIAL_BUFFER_SIZE;
+    device->isTxActive = 0;
 
     SerialKickTx(device);
 }
@@ -126,8 +126,7 @@ void SerialOnError(Serial* device)
 {
     device->errorCount++;
 
-    /* HAL may retain an active RX after a nonblocking parity/noise error. */
-    device->rxActive = device->handle->RxState == HAL_UART_STATE_BUSY_RX;
+    device->isRxActive = device->handle->RxState == HAL_UART_STATE_BUSY_RX;
 
     SerialPoll(device);
 }
