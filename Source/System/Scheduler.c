@@ -3,7 +3,6 @@
 #include "Delay.h"
 #include <limits.h>
 
-// clang-format off
 typedef struct
 {
     uint32_t nextTick;
@@ -12,33 +11,32 @@ typedef struct
     TaskStatus status;
 }
 SchedulerTask;
-// clang-format on
 
-static SchedulerTask tasks[maxTasks];
-static uint8_t processing;
+static SchedulerTask tasks[MAX_TASKS];
+static uint8_t isProcessing;
 
 static uint8_t TaskFind(TaskFunction function)
 {
     uint8_t index;
 
     if (!function)
-        return maxTasks;
+        return MAX_TASKS;
 
-    for (index = 0; index < maxTasks; index++)
+    for (index = 0; index < MAX_TASKS; index++)
         if (tasks[index].function == function)
             return index;
 
-    return maxTasks;
+    return MAX_TASKS;
 }
 
 void SchedulerInit()
 {
     uint8_t index;
 
-    if (processing)
+    if (isProcessing)
         return;
 
-    for (index = 0; index < maxTasks; index++)
+    for (index = 0; index < MAX_TASKS; index++)
         tasks[index] = (SchedulerTask){0};
 }
 
@@ -48,16 +46,16 @@ uint8_t TaskRegister(uint32_t period, TaskFunction function)
 
     if (!function || !period || period > INT32_MAX)
         return 0;
-    if (TaskFind(function) < maxTasks)
+    if (TaskFind(function) < MAX_TASKS)
         return 1;
 
-    for (index = 0; index < maxTasks; index++)
+    for (index = 0; index < MAX_TASKS; index++)
     {
         if (!tasks[index].function)
         {
             tasks[index] = (SchedulerTask){0};
             tasks[index].period = period;
-            tasks[index].nextTick = GetTimerTick() + period;
+            tasks[index].nextTick = TimerGetTick() + period;
             tasks[index].function = function;
 
             return 1;
@@ -71,7 +69,7 @@ void TaskUnregister(TaskFunction function)
 {
     uint8_t index = TaskFind(function);
 
-    if (index < maxTasks)
+    if (index < MAX_TASKS)
         tasks[index] = (SchedulerTask){0};
 }
 
@@ -79,11 +77,11 @@ uint8_t TaskSetPeriod(uint32_t period, TaskFunction function)
 {
     uint8_t index = TaskFind(function);
 
-    if (index == maxTasks || !period || period > INT32_MAX)
+    if (index == MAX_TASKS || !period || period > INT32_MAX)
         return 0;
 
     tasks[index].period = period;
-    tasks[index].nextTick = GetTimerTick() + period;
+    tasks[index].nextTick = TimerGetTick() + period;
 
     return 1;
 }
@@ -92,26 +90,26 @@ uint32_t TaskGetPeriod(TaskFunction function)
 {
     uint8_t index = TaskFind(function);
 
-    return index < maxTasks ? tasks[index].period : 0;
+    return index < MAX_TASKS ? tasks[index].period : 0;
 }
 
 uint32_t TaskGetNextTick(TaskFunction function)
 {
     uint8_t index = TaskFind(function);
 
-    return index < maxTasks ? tasks[index].nextTick : 0;
+    return index < MAX_TASKS ? tasks[index].nextTick : 0;
 }
 
-uint8_t TaskIsExist(TaskFunction function)
+uint8_t TaskExists(TaskFunction function)
 {
-    return TaskFind(function) < maxTasks;
+    return TaskFind(function) < MAX_TASKS;
 }
 
 uint8_t TaskGetCount()
 {
     uint8_t index, count = 0;
 
-    for (index = 0; index < maxTasks; index++)
+    for (index = 0; index < MAX_TASKS; index++)
         if (tasks[index].function)
             count++;
 
@@ -122,7 +120,7 @@ uint8_t TaskGetStatus(TaskFunction function, TaskStatus* status)
 {
     uint8_t index = TaskFind(function);
 
-    if (index == maxTasks || !status)
+    if (index == MAX_TASKS || !status)
         return 0;
 
     *status = tasks[index].status;
@@ -132,23 +130,25 @@ uint8_t TaskGetStatus(TaskFunction function, TaskStatus* status)
 
 void TaskProcess()
 {
+    SchedulerTask* task;
+    TaskFunction function;
+    uint32_t now, late, start, runUs;
     uint8_t index;
 
-    if (processing)
+    if (isProcessing)
         return;
 
-    processing = 1;
+    isProcessing = 1;
 
-    for (index = 0; index < maxTasks; index++)
+    for (index = 0; index < MAX_TASKS; index++)
     {
-        SchedulerTask* task = &tasks[index];
-        TaskFunction function = task->function;
-        uint32_t now, late, start, runUs;
+        task = &tasks[index];
+        function = task->function;
 
         if (!function)
             continue;
 
-        now = GetTimerTick();
+        now = TimerGetTick();
         late = now - task->nextTick;
 
         if (late > INT32_MAX)
@@ -161,14 +161,13 @@ void TaskProcess()
         function();
         runUs = DelayCyclesToUs(DelayGetCycleCount() - start);
 
-        /* Callback may unregister itself; do not corrupt a replacement slot. */
-        if (task->function == function)
-        {
-            task->status.runCount++;
-            if (runUs > task->status.maxRunUs)
-                task->status.maxRunUs = runUs;
-        }
+        if (task->function != function)
+            continue;
+
+        task->status.runCount++;
+        if (runUs > task->status.maxRunUs)
+            task->status.maxRunUs = runUs;
     }
 
-    processing = 0;
+    isProcessing = 0;
 }

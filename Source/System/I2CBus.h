@@ -22,4 +22,4 @@ uint8_t I2CBusReadArray(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t
 void I2CBusSoftStart(const I2CBus* bus);
 void I2CBusSoftStop(const I2CBus* bus);
 uint8_t I2CBusSoftSendByte(const I2CBus* bus, uint8_t value);
-uint8_t I2CBusSoftReceiveByte(const I2CBus* bus, uint8_t ack);
+uint8_t I2CBusSoftReceiveByte(const I2CBus* bus, uint8_t isAckEnabled);

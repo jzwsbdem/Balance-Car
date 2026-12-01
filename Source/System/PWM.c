@@ -5,37 +5,32 @@ static uint8_t PWMValid(const PWM* pwm)
     if (!pwm || !pwm->handle || !pwm->handle->Instance)
         return 0;
 
-    if (pwm->channel != TIM_CHANNEL_1 && pwm->channel != TIM_CHANNEL_2 &&
-        pwm->channel != TIM_CHANNEL_3 && pwm->channel != TIM_CHANNEL_4)
+    if (pwm->channel != TIM_CHANNEL_1 && pwm->channel != TIM_CHANNEL_2 && pwm->channel != TIM_CHANNEL_3 && pwm->channel != TIM_CHANNEL_4)
         return 0;
 
-    return __HAL_TIM_GET_AUTORELOAD(pwm->handle) > 0 &&
-           __HAL_TIM_GET_AUTORELOAD(pwm->handle) < 65535U;
+    return __HAL_TIM_GET_AUTORELOAD(pwm->handle) > 0 && __HAL_TIM_GET_AUTORELOAD(pwm->handle) < 65535U;
 }
 
 uint8_t PWMInit(PWM* pwm)
 {
-    if (!pwm)
+    if (!pwm || pwm->isStarted)
         return 0;
 
-    if (pwm->started)
-        return 0;
-
-    pwm->initialized = 0;
+    pwm->isInitialized = 0;
 
     if (!PWMValid(pwm))
         return 0;
 
-    pwm->initialized = 1;
+    pwm->isInitialized = 1;
     return PWMClear(pwm);
 }
 
 uint8_t PWMStart(PWM* pwm)
 {
-    if (!PWMValid(pwm) || !pwm->initialized)
+    if (!pwm || !pwm->isInitialized)
         return 0;
 
-    if (pwm->started)
+    if (pwm->isStarted)
         return 1;
 
     if (!PWMClear(pwm))
@@ -44,26 +39,26 @@ uint8_t PWMStart(PWM* pwm)
     if (HAL_TIM_PWM_Start(pwm->handle, pwm->channel) != HAL_OK)
         return 0;
 
-    pwm->started = 1;
+    pwm->isStarted = 1;
 
     return 1;
 }
 
 uint8_t PWMStop(PWM* pwm)
 {
-    if (!PWMValid(pwm) || !pwm->initialized)
+    if (!pwm || !pwm->isInitialized)
         return 0;
 
     if (!PWMClear(pwm))
         return 0;
 
-    if (!pwm->started)
+    if (!pwm->isStarted)
         return 1;
 
     if (HAL_TIM_PWM_Stop(pwm->handle, pwm->channel) != HAL_OK)
         return 0;
 
-    pwm->started = 0;
+    pwm->isStarted = 0;
 
     return 1;
 }
@@ -77,7 +72,7 @@ uint8_t PWMClear(PWM* pwm)
     uint32_t channelMask;
     uint32_t savedEnable;
 
-    if (!PWMValid(pwm) || !pwm->initialized)
+    if (!pwm || !pwm->isInitialized)
         return 0;
 
     timer = pwm->handle->Instance;
@@ -87,8 +82,6 @@ uint8_t PWMClear(PWM* pwm)
     savedEnable = timer->CCER & channelMask;
     savedPreload = *modeRegister & preloadMask;
 
-    /* Gate this output while clearing its active CCR, then restore its configuration.
-       Do not force a timer update: other channels may share the same timer. */
     timer->CCER &= ~channelMask;
     *modeRegister &= ~preloadMask;
     __HAL_TIM_SET_COMPARE(pwm->handle, pwm->channel, 0);
@@ -100,7 +93,7 @@ uint8_t PWMClear(PWM* pwm)
 
 uint32_t PWMGetPeriod(const PWM* pwm)
 {
-    if (!PWMValid(pwm))
+    if (!pwm || !pwm->isInitialized)
         return 0;
 
     return __HAL_TIM_GET_AUTORELOAD(pwm->handle) + 1U;
@@ -110,10 +103,10 @@ uint8_t PWMSetCompare(PWM* pwm, uint32_t compare)
 {
     uint32_t period;
 
-    if (!PWMValid(pwm) || !pwm->initialized)
+    if (!pwm || !pwm->isInitialized)
         return 0;
 
-    period = PWMGetPeriod(pwm);
+    period = __HAL_TIM_GET_AUTORELOAD(pwm->handle) + 1U;
 
     if (compare > period)
         compare = period;

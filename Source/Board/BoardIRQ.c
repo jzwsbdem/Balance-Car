@@ -1,6 +1,5 @@
 #include "Board.h"
 
-/* CubeMX keeps IRQ handlers; HAL weak callbacks are routed here. */
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef* handle)
 {
     if (handle == debugSerial.handle)

@@ -3,10 +3,9 @@
 
 void TimerInit()
 {
-    /* HAL owns the existing 1 ms SysTick. */
 }
 
-uint32_t GetTimerTick()
+uint32_t TimerGetTick()
 {
     return HAL_GetTick();
 }

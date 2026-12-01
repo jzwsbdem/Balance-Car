@@ -4,7 +4,7 @@ void MenuBlinkReset(MenuBlink* blink, uint32_t now)
 {
     if (!blink)
         return;
-    blink->visible = 1;
+    blink->isVisible = 1;
     blink->lastTick = now;
 }
 
@@ -22,9 +22,9 @@ uint8_t MenuBlinkUpdate(MenuBlink* blink, uint32_t now, uint32_t blinkTime)
     if (steps)
     {
         blink->lastTick += steps * blinkTime;
-        blink->visible ^= (uint8_t)(steps & 1U);
+        blink->isVisible ^= (uint8_t)(steps & 1U);
     }
-    return blink->visible;
+    return blink->isVisible;
 }
 
 void MenuSlideStart(MenuSlide* slide, int16_t start, int16_t target, uint32_t now, uint32_t slideTime)
@@ -37,7 +37,7 @@ void MenuSlideStart(MenuSlide* slide, int16_t start, int16_t target, uint32_t no
     slide->target = target;
     slide->startTick = now;
     slide->slideTime = slideTime;
-    slide->active = slideTime && start != target;
+    slide->isActive = slideTime && start != target;
 }
 
 uint8_t MenuSlideUpdate(MenuSlide* slide, uint32_t now)
@@ -46,7 +46,7 @@ uint8_t MenuSlideUpdate(MenuSlide* slide, uint32_t now)
     int16_t previous;
     int32_t distance;
 
-    if (!slide || !slide->active)
+    if (!slide || !slide->isActive)
         return 0;
 
     previous = slide->current;
@@ -54,7 +54,7 @@ uint8_t MenuSlideUpdate(MenuSlide* slide, uint32_t now)
     if (elapsed >= slide->slideTime)
     {
         slide->current = slide->target;
-        slide->active = 0;
+        slide->isActive = 0;
     }
     else
     {

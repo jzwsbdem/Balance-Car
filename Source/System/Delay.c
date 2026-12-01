@@ -22,12 +22,15 @@ uint32_t DelayCyclesToUs(uint32_t cycles)
 
 void DelayUs(uint32_t microseconds)
 {
-    /* Bound each wait to 1 ms so the 32-bit cycle count cannot overflow. */
+    uint32_t chunk;
+    uint32_t start;
+    uint32_t cycles;
+
     while (microseconds)
     {
-        uint32_t chunk = microseconds > 1000U ? 1000U : microseconds;
-        uint32_t start = DelayGetCycleCount();
-        uint32_t cycles = chunk * (SystemCoreClock / 1000000U);
+        chunk = microseconds > 1000U ? 1000U : microseconds;
+        start = DelayGetCycleCount();
+        cycles = chunk * (SystemCoreClock / 1000000U);
 
         while ((uint32_t)(DelayGetCycleCount() - start) < cycles)
         {

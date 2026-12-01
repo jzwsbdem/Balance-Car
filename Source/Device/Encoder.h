@@ -4,14 +4,14 @@
 typedef struct
 {
     TIM_HandleTypeDef* handle;
-    uint32_t countsPerRev;
-    uint8_t invertDir;
+    float countsPerRev;
+    uint8_t isDirInverted;
     uint16_t previousCounter;
     int32_t countDelta;
     float speedRPM;
-    uint8_t initialized;
-    uint8_t started;
-    uint8_t speedValid;
+    uint8_t isInitialized;
+    uint8_t isStarted;
+    uint8_t isSpeedValid;
 }
 Encoder;
 

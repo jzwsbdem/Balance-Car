@@ -3,7 +3,7 @@
 
 typedef struct
 {
-    uint8_t visible;
+    uint8_t isVisible;
     uint32_t lastTick;
 }
 MenuBlink;
@@ -15,7 +15,7 @@ typedef struct
     int16_t target;
     uint32_t startTick;
     uint32_t slideTime;
-    uint8_t active;
+    uint8_t isActive;
 }
 MenuSlide;
 

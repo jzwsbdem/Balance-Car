@@ -1,4 +1,5 @@
 #pragma once
 #include <stdint.h>
+
 void TimerInit();
-uint32_t GetTimerTick();
+uint32_t TimerGetTick();

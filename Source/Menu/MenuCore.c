@@ -9,9 +9,9 @@
 
 static Key* const menuKeys[4] = { &key3, &key4, &key2, &key1 };
 static MenuPage currentPage;
-static uint8_t pageChanged;
+static uint8_t isChanged;
 static MenuSlide pageSlide;
-static uint8_t pageSlidePending;
+static uint8_t isPending;
 
 static MenuKey MenuGetPressedKey(uint8_t discard)
 {
@@ -20,7 +20,7 @@ static MenuKey MenuGetPressedKey(uint8_t discard)
 
     for (i = 0; i < 4; i++)
     {
-        if (KeyIsPressedEvent(menuKeys[i]) && !discard && key == menuKeyNone)
+        if (KeyTakePressed(menuKeys[i]) && !discard && key == menuKeyNone)
             key = (MenuKey)(menuKeyConfirm + i);
     }
     return key;
@@ -29,41 +29,41 @@ static MenuKey MenuGetPressedKey(uint8_t discard)
 uint8_t MenuInit()
 {
     currentPage = menuPageSelection;
-    pageChanged = 1;
+    isChanged = 1;
     pageSlide = (MenuSlide){0};
-    pageSlidePending = 0;
+    isPending = 0;
     MenuPageInit();
     return TaskRegister(20, MenuTask);
 }
 
 void MenuTask()
 {
-    MenuKey key = MenuGetPressedKey(pageSlidePending || pageSlide.active);
+    MenuKey key = MenuGetPressedKey(isPending || pageSlide.isActive);
     MenuPage nextPage;
-    uint8_t fullRedraw;
+    uint8_t isFullRedraw;
 
-    if (pageSlidePending)
+    if (isPending)
     {
         MenuPageProcess(currentPage, menuKeyNone, 1);
         MenuViewCaptureTarget();
         MenuViewSlide(0);
-        MenuSlideStart(&pageSlide, 0, pageSlide.target, GetTimerTick(), 200);
-        pageSlidePending = 0;
-        pageChanged = 0;
+        MenuSlideStart(&pageSlide, 0, pageSlide.target, TimerGetTick(), 200);
+        isPending = 0;
+        isChanged = 0;
         return;
     }
-    if (pageSlide.active)
+    if (pageSlide.isActive)
     {
-        MenuSlideUpdate(&pageSlide, GetTimerTick());
+        MenuSlideUpdate(&pageSlide, TimerGetTick());
         MenuViewSlide(pageSlide.current);
-        if (!pageSlide.active)
+        if (!pageSlide.isActive)
             MenuViewResume();
         return;
     }
 
-    fullRedraw = pageChanged;
-    pageChanged = 0;
-    nextPage = MenuPageProcess(currentPage, key, fullRedraw);
+    isFullRedraw = isChanged;
+    isChanged = 0;
+    nextPage = MenuPageProcess(currentPage, key, isFullRedraw);
     if (nextPage != currentPage)
         MenuSwitchPage(nextPage);
 }
@@ -75,18 +75,17 @@ MenuPage MenuGetPage()
 
 void MenuSwitchPage(MenuPage nextPage)
 {
-    if (nextPage >= menuPageCount || nextPage == currentPage ||
-        pageSlidePending || pageSlide.active)
+    if (nextPage >= menuPageCount || nextPage == currentPage || isPending || pageSlide.isActive)
         return;
 
     MenuViewCaptureSource();
     pageSlide.target = nextPage == menuPageSelection ? -128 : 128;
-    pageSlidePending = 1;
+    isPending = 1;
     currentPage = nextPage;
     MenuPageOnEnter(nextPage);
 }
 
 void MenuRequestRedraw()
 {
-    pageChanged = 1;
+    isChanged = 1;
 }

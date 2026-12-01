@@ -4,10 +4,12 @@
 #include "Scheduler.h"
 
 #include "MenuCore.h"
+#include "Attitude.h"
 
 void CarInit()
 {
     BoardInit();
+    AttitudeInit();
     MenuInit();
 }
 

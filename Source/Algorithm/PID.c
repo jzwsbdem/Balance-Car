@@ -32,7 +32,7 @@ uint8_t PIDInit(PID* pid)
         return 0;
 
     PIDReset(pid);
-    pid->integralEnabled = 1;
+    pid->isIntegralEnabled = 1;
     return 1;
 }
 
@@ -45,12 +45,12 @@ void PIDReset(PID* pid)
     pid->output = 0.0f;
 }
 
-void PIDSetIntegralEnabled(PID* pid, uint8_t enabled)
+void PIDSetIntegralEnabled(PID* pid, uint8_t isEnabled)
 {
     if (!pid)
         return;
 
-    pid->integralEnabled = enabled != 0;
+    pid->isIntegralEnabled = isEnabled != 0;
 }
 
 uint8_t PIDSetGains(PID* pid, float kp, float ki, float kd)
@@ -119,7 +119,7 @@ uint8_t PIDUpdate(PID* pid, float error, float feedbackRate, float dt)
         previousIntegral = PIDLimit(pid->integral, pid->integralLimit);
         i = previousIntegral;
 
-        if (pid->integralEnabled)
+        if (pid->isIntegralEnabled)
             i += pid->ki * error * dt;
 
         if (!isfinite(i))
@@ -134,7 +134,6 @@ uint8_t PIDUpdate(PID* pid, float error, float feedbackRate, float dt)
     if (!isfinite(base) || !isfinite(output))
         return 0;
 
-    /* 保留到达输出边界的积分变化，不继续向饱和方向累积。 */
     if (output > pid->outputLimit && i > previousIntegral)
         i = fmaxf(previousIntegral, fminf(i, pid->outputLimit - base));
     else if (output < -pid->outputLimit && i < previousIntegral)
