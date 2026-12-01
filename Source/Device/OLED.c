@@ -7,6 +7,9 @@
 static const OLED* activeOLED;
 static uint8_t gram[8][128];
 static uint8_t dirtyMask;
+static uint8_t slideSource[8][128];
+static uint8_t slideTarget[8][128];
+static uint8_t fullRefresh;
 
 static uint8_t OLEDValid(const OLED* oled)
 {
@@ -90,12 +93,13 @@ void OLEDRefreshTask()
     {
         if (dirtyMask & (1U << page))
         {
+            if (!OLEDFlushPage(activeOLED, page)) return;
             dirtyMask &= (uint8_t)~(1U << page);
-            OLEDFlushPage(activeOLED, page);
-            if (++flushed >= 2U)
+            if (++flushed >= 2U && !fullRefresh)
                 return;
         }
     }
+    fullRefresh = 0;
 }
 
 uint8_t OLEDProbe(const OLED* oled)
@@ -370,4 +374,39 @@ void OLEDShowBinNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t num
 
     for (i = 0; i < length; i++)
         OLEDShowChar(oled, line, (uint8_t)(column + i), (char)(((number >> (length - i - 1)) & 1U) + '0'));
+}
+
+void OLEDSlideCaptureSource(const OLED* oled)
+{
+    if (OLEDValid(oled)) memcpy(slideSource, gram, sizeof(gram));
+}
+
+void OLEDSlideCaptureTarget(const OLED* oled)
+{
+    if (OLEDValid(oled)) memcpy(slideTarget, gram, sizeof(gram));
+}
+
+void OLEDSlideCompose(const OLED* oled, uint8_t offset, uint8_t right)
+{
+    uint16_t x;
+    uint8_t page;
+    if (!OLEDValid(oled)) return;
+    if (offset > 128U) offset = 128U;
+    for (page = 0; page < 8U; page++)
+        for (x = 0; x < 128U; x++)
+        {
+            uint8_t data;
+            if (right)
+                data = x < offset ? slideTarget[page][128U - offset + x] :
+                                    slideSource[page][x - offset];
+            else
+                data = x < 128U - offset ? slideSource[page][x + offset] :
+                                          slideTarget[page][x - (128U - offset)];
+            if (gram[page][x] != data)
+            {
+                gram[page][x] = data;
+                dirtyMask |= (uint8_t)(1U << page);
+            }
+        }
+    fullRefresh = 1;
 }

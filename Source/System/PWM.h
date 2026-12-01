@@ -13,5 +13,7 @@ PWM;
 uint8_t PWMInit(PWM* pwm);
 uint8_t PWMStart(PWM* pwm);
 uint8_t PWMStop(PWM* pwm);
+/* Clear active and pending compare without updating/resetting other channels. */
+uint8_t PWMClear(PWM* pwm);
 uint8_t PWMSetCompare(PWM* pwm, uint32_t compare);
 uint32_t PWMGetPeriod(const PWM* pwm);
