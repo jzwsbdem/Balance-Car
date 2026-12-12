@@ -1,0 +1,34 @@
+#pragma once
+#include "MenuConfig.h"
+
+extern const MenuPageConfig pageSettingsConfig;
+extern const MenuPageConfig pageSettingsPositionConfig;
+extern const MenuPageConfig pageSettingsGlobalConfig;
+extern const MenuPageConfig pageSettingsSpeedConfig;
+extern const MenuPageConfig pageSettingsPitchConfig;
+extern const MenuPageConfig pageSettingsLoop1Config;
+extern const MenuPageConfig pageSettingsRouteConfig;
+extern const MenuPageConfig pageSettingsLoop2Config;
+extern const MenuPageConfig pageSettingsLoop2MotionConfig;
+extern const MenuPageConfig pageSettingsLoop2RouteConfig;
+extern const MenuPageConfig pageSettingsReplayMotionConfig;
+extern const MenuPageConfig pageSettingsReplayConfig;
+extern const MenuPageConfig pageSettingsRemoteMenuConfig;
+extern const MenuPageConfig pageSettingsRemoteMotionConfig;
+extern const MenuPageConfig pageSettingsRemoteConfig;
+extern const MenuPageConfig pageSettingsBalanceConfig;
+extern const MenuPageConfig pageSettingsHoldConfig;
+extern const MenuPageConfig pageSettingsMotionConfig;
+extern const MenuPageConfig pageSettingsYawConfig;
+extern const MenuPageConfig pageSettingsYawRateConfig;
+extern const MenuPageConfig pageSettingsLineConfig;
+
+extern const MenuPageConfig pageSettingsGlobalParametersConfig;
+extern const MenuPageConfig pageSettingsVehicleConfig;
+
+extern const MenuPageConfig pageSettingsFiltersConfig;
+extern const MenuPageConfig pageSettingsComplementaryConfig;
+extern const MenuPageConfig pageSettingsLowPassConfig;
+extern const MenuPageConfig pageSettingsKalmanConfig;
+extern const MenuPageConfig pageSettingsMahonyConfig;
+extern const MenuPageConfig pageSettingsReferenceConfig;
