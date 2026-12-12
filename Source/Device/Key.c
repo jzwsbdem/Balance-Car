@@ -68,6 +68,14 @@ uint8_t KeyTakeReleased(Key* key)
     return isPending;
 }
 
+void KeyTrigger(Key* key)
+{
+    if (!key)
+        return;
+
+    key->isPressPending = 1;
+}
+
 static uint8_t KeyRegisterInstance(Key* key)
 {
     uint8_t i;

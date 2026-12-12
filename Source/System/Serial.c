@@ -1,5 +1,7 @@
 #include "Serial.h"
 #include "Critical.h"
+#include "Timer.h"
+#include <string.h>
 
 static void SerialKickTx(Serial* device)
 {
@@ -43,9 +45,16 @@ void SerialPoll(Serial* device)
 
 uint8_t SerialReadByte(Serial* device, uint8_t* byte)
 {
+    uint32_t tick;
+
+    return SerialReadTimedByte(device, byte, &tick);
+}
+
+uint8_t SerialReadTimedByte(Serial* device, uint8_t* byte, uint32_t* tick)
+{
     uint32_t primask;
 
-    if (!device || !byte)
+    if (!device || !byte || !tick)
         return 0;
 
     primask = CriticalEnter();
@@ -56,36 +65,46 @@ uint8_t SerialReadByte(Serial* device, uint8_t* byte)
     }
 
     *byte = device->rxBuffer[device->rxTail];
+    *tick = device->rxTicks[device->rxTail];
     device->rxTail = (device->rxTail + 1U) % SERIAL_BUFFER_SIZE;
     CriticalExit(primask);
 
     return 1;
 }
 
+void SerialDiscardRx(Serial* device)
+{
+    uint32_t primask = CriticalEnter();
+    device->rxTail = device->rxHead;
+    CriticalExit(primask);
+}
+
 uint16_t SerialSendArray(Serial* device, const uint8_t* data, uint16_t length)
 {
     uint32_t primask;
-    uint16_t freeBytes, index;
+    uint16_t head, freeBytes, first;
 
     if (!device || !device->handle || !data || !length)
         return 0;
 
-    primask = CriticalEnter();
-    freeBytes = (device->txTail + SERIAL_BUFFER_SIZE - device->txHead - 1U) % SERIAL_BUFFER_SIZE;
 
+    head = device->txHead;
+    freeBytes = (device->txTail + SERIAL_BUFFER_SIZE - head - 1U) % SERIAL_BUFFER_SIZE;
     if (length > freeBytes)
     {
         device->txRejectedCount++;
-        CriticalExit(primask);
         return 0;
     }
 
-    for (index = 0; index < length; index++)
-    {
-        device->txBuffer[device->txHead] = data[index];
-        device->txHead = (device->txHead + 1U) % SERIAL_BUFFER_SIZE;
-    }
+    first = SERIAL_BUFFER_SIZE - head;
+    if (first > length)
+        first = length;
+    memcpy(&device->txBuffer[head], data, first);
+    if (first < length)
+        memcpy(device->txBuffer, data + first, length - first);
 
+    primask = CriticalEnter();
+    device->txHead = (head + length) % SERIAL_BUFFER_SIZE;
     SerialKickTx(device);
     CriticalExit(primask);
 
@@ -108,6 +127,7 @@ void SerialOnRx(Serial* device)
     else
     {
         device->rxBuffer[device->rxHead] = device->rxByte;
+        device->rxTicks[device->rxHead] = TimerGetTick();
         device->rxHead = next;
     }
 

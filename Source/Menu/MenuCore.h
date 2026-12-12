@@ -3,13 +3,58 @@
 
 typedef enum
 {
-    menuPageSelection = 0,
-    menuPageMode1,
-    menuPageMode2,
-    menuPageMode3,
-    menuPageMode4,
-    menuPageMode5,
-    menuPageCount
+    pageSelection = 0,
+    pageHold,
+    pageLoop1,
+    pageLoop2,
+    pageReplay,
+    pageRemote,
+    pageStatus,
+    pageSettings,
+    pagePositionPID,
+    pageGlobalSettings,
+    pageSpeedPID,
+    pagePitchPID,
+    pageLoop1Settings,
+    pageLoop1Route,
+    pageLoop1Status,
+    pageLoop1Motion,
+    pageLoop2Settings,
+    pageLoop2Route,
+    pageLoop2Status,
+    pageLoop2Motion,
+    pageReplaySettings,
+    pageReplayStatus,
+    pageReplayMotion,
+    pageReplayParams,
+    pageRemoteSettings,
+    pageRemoteStatus,
+    pageRemoteMotion,
+    pageRemoteParams,
+    pageYawPID,
+    pageYawRatePID,
+    pageLineFollowPID,
+    pagePIDMonitor,
+    pageBalanceSettings,
+    pageHoldSettings,
+    pageHoldStatus,
+    pageReplayStorage,
+    pageLoop1Details,
+    pageLoop2Details,
+    pageReplayDetails,
+    pageRemoteDetails,
+    pageReporter,
+    pageReporterDetails,
+    pageReporterSnapshot,
+    pageGlobalParameters,
+    pageVehicle,
+    pageFilters,
+    pageComplementary,
+    pageLowPass,
+    pageKalman,
+    pageMahony,
+    pageReference,
+    pageCount
 }
 MenuPage;
 
@@ -26,5 +71,10 @@ MenuKey;
 uint8_t MenuInit();
 void MenuTask();
 MenuPage MenuGetPage();
+MenuPage MenuGetModePage();
 void MenuSwitchPage(MenuPage nextPage);
 void MenuRequestRedraw();
+
+void MenuNotify(const char* text);
+
+void MenuPopup(const char* line1, const char* line2, uint32_t displayTime);

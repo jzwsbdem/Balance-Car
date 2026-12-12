@@ -25,6 +25,19 @@ typedef struct
 
     float roll;
     float pitch;
+    float yaw;
+    float rollRate;
+    float pitchRate;
+    float yawRate;
+
+    float rawPitch;
+    float compPitch;
+    float kalmanPitch;
+    uint8_t isKalmanValid;
+    float mahonyRoll;
+    float mahonyPitch;
+    float mahonyYaw;
+    uint8_t isMahonyValid;
 
     uint32_t lastTick;
     uint8_t isCalibrated;
@@ -32,7 +45,24 @@ typedef struct
 }
 AttitudeData;
 
+typedef struct
+{
+    float complementaryTau;
+    float qAngle;
+    float qBias;
+    float rAngle;
+    float mahonyKp;
+    float mahonyKi;
+    float referenceFullError;
+    float referenceMaxError;
+}
+AttitudeFilterConfig;
+
+AttitudeFilterConfig AttitudeGetFilterConfig();
+uint8_t AttitudeValidateFilterConfig(const AttitudeFilterConfig* config);
+uint8_t AttitudeSetFilterConfig(const AttitudeFilterConfig* config);
 void AttitudeInit();
 void AttitudeCalibrate();
+void AttitudeResetYaw();
 uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now);
 const AttitudeData* AttitudeGet();

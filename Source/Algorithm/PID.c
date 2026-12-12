@@ -68,6 +68,15 @@ uint8_t PIDSetGains(PID* pid, float kp, float ki, float kd)
     return 1;
 }
 
+uint8_t PIDGetGains(const PID* pid, PIDGains* gains)
+{
+    if (!pid || !gains || !isfinite(pid->kp) || !isfinite(pid->ki) || !isfinite(pid->kd))
+        return 0;
+
+    *gains = (PIDGains){ pid->kp, pid->ki, pid->kd };
+    return 1;
+}
+
 uint8_t PIDSetLimits(PID* pid, float outputLimit, float integralLimit)
 {
     if (!pid || !isfinite(outputLimit) || !isfinite(integralLimit))

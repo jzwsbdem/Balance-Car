@@ -1,4 +1,5 @@
 #include "Board.h"
+#include "Reporter.h"
 #include "main.h"
 #include "usart.h"
 #include "tim.h"
@@ -7,11 +8,29 @@
 #include "Delay.h"
 #include "Scheduler.h"
 
-Serial debugSerial;
+static BoardHardwareStatus hardwareStatus;
+
+#pragma region SERIAL
+Serial debugSerial = { .handle = &huart1 };
+Serial bluetoothSerial = { .handle = &huart2 };
+Bluetooth bluetooth = { .serial = &bluetoothSerial };
+#pragma endregion
 
 #pragma region MPU6050
 static const I2CBus mpuI2C = { .handle = &hi2c2, .timeoutMs = 3 };
 MPU6050 mpu6050 = { .bus = &mpuI2C, .address = 0x68 };
+#pragma endregion
+
+#pragma region GREYSCALE
+static const I2CBus trackI2C =
+{
+    .sclPort = TRACK_SCL_GPIO_Port,
+    .sclPin = TRACK_SCL_Pin,
+    .sdaPort = TRACK_SDA_GPIO_Port,
+    .sdaPin = TRACK_SDA_Pin,
+    .delayUs = 5
+};
+Greyscale greyscale = { .bus = &trackI2C, .address = 0x4C };
 #pragma endregion
 
 #pragma region OLED
@@ -56,20 +75,24 @@ Encoder encoderLeft =
 {
     .handle = &htim3,
     .countsPerRev = 13.0f * 4.0f * 20.409f,
-    .isDirInverted = 0
+    .isDirInverted = 1
 };
 
 Encoder encoderRight =
 {
     .handle = &htim1,
     .countsPerRev = 13.0f * 4.0f * 20.409f,
-    .isDirInverted = 0
+    .isDirInverted = 1
 };
 #pragma endregion
 
 #pragma region LED
 const LED led1 = { CAR_LED1_GPIO_Port, CAR_LED1_Pin, 0 };
 const LED led2 = { CAR_LED2_GPIO_Port, CAR_LED2_Pin, 0 };
+#pragma endregion
+
+#pragma region BUZZER
+const Buzzer buzzer = { BUZZER_GPIO_Port, BUZZER_Pin, 1 };
 #pragma endregion
 
 #pragma region KEY
@@ -81,33 +104,77 @@ Key key4 = { KEY4_GPIO_Port, KEY4_Pin, 0 };
 
 void BoardInit()
 {
+    hardwareStatus = (BoardHardwareStatus){0};
+
     TimerInit();
     DelayInit();
     SchedulerInit();
 
     LEDInit(&led1);
     LEDInit(&led2);
+    BuzzerInit(&buzzer);
 
-    KeyInit(&key1);
-    KeyInit(&key2);
-    KeyInit(&key3);
-    KeyInit(&key4);
+    hardwareStatus.key1Flag = KeyInit(&key1);
+    hardwareStatus.key2Flag = KeyInit(&key2);
+    hardwareStatus.key3Flag = KeyInit(&key3);
+    hardwareStatus.key4Flag = KeyInit(&key4);
 
-    OLEDInit(&oled);
+    hardwareStatus.oledFlag = OLEDInit(&oled);
 
-    if (!MotorInit(&motorLeft) || !MotorInit(&motorRight))
-        Error_Handler();
+    SerialInit(&debugSerial);
+    SerialInit(&bluetoothSerial);
+    BluetoothInit(&bluetooth);
+}
 
-    if (!EncoderInit(&encoderLeft) || !EncoderInit(&encoderRight))
-        Error_Handler();
+static void BoardReportInit(uint8_t isReady, ReporterObject object)
+{
+    if (isReady)
+        return;
+    ReporterSnapshot snapshot = { .type = reporterSnapshotSystem, .detail = (uint8_t)object };
+    ReporterSetSnapshot(reporterSystem, ERR_SYS_HARDWARE_INIT, &snapshot);
+}
 
-    if (!EncoderStart(&encoderLeft) || !EncoderStart(&encoderRight))
-        Error_Handler();
+uint8_t BoardMotionInit()
+{
+    hardwareStatus.motorLeftFlag = MotorInit(&motorLeft);
+    hardwareStatus.motorRightFlag = MotorInit(&motorRight);
+    hardwareStatus.encoderLeftFlag = EncoderInit(&encoderLeft) && EncoderStart(&encoderLeft);
+    hardwareStatus.encoderRightFlag = EncoderInit(&encoderRight) && EncoderStart(&encoderRight);
+    MPU6050Init(&mpu6050);
+    hardwareStatus.greyscaleFlag = GreyscaleInit(&greyscale);
 
-    if (!MPU6050Init(&mpu6050))
-        Error_Handler();
+    __HAL_TIM_SET_COUNTER(&htim6, 0);
+    __HAL_TIM_CLEAR_FLAG(&htim6, TIM_FLAG_UPDATE);
+    if (HAL_TIM_Base_Start_IT(&htim6) != HAL_OK)
+        return 0;
+    BoardReportInit(hardwareStatus.motorLeftFlag, reporterObjectMotorLeft);
+    BoardReportInit(hardwareStatus.motorRightFlag, reporterObjectMotorRight);
+    BoardReportInit(hardwareStatus.encoderLeftFlag, reporterObjectEncoderLeft);
+    BoardReportInit(hardwareStatus.encoderRightFlag, reporterObjectEncoderRight);
+    BoardReportInit(mpu6050.isInitialized, reporterObjectImu);
+    return 1;
 }
 
 void BoardProcess()
 {
+    SerialPoll(&debugSerial);
+    SerialPoll(&bluetoothSerial);
+}
+
+void BoardMotionEmergencyStop()
+{
+
+    TIM8->CCER &= ~TIM_CCER_CC3E;
+    TIM8->BDTR &= ~TIM_BDTR_MOE;
+    TIM4->CCER &= ~TIM_CCER_CC3E;
+    motorLeft.in1Port->BSRR = motorLeft.in1Pin;
+    motorLeft.in2Port->BSRR = motorLeft.in2Pin;
+    motorRight.in1Port->BSRR = motorRight.in1Pin;
+    motorRight.in2Port->BSRR = motorRight.in2Pin;
+}
+
+const BoardHardwareStatus* BoardGetHardwareStatus()
+{
+    hardwareStatus.mpu6050Flag = mpu6050.isInitialized;
+    return &hardwareStatus;
 }

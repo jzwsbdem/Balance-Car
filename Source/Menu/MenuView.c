@@ -1,8 +1,11 @@
 #include "MenuView.h"
 #include "MenuAnim.h"
-#include "Board.h"
-#include "OLED.h"
 #include "Timer.h"
+#include <stdio.h>
+#include <math.h>
+
+#define MENU_SLIDE_FIRST_PAGE 2U
+#define MENU_SLIDE_END_PAGE 7U
 
 typedef struct
 {
@@ -12,10 +15,13 @@ typedef struct
 }
 MenuListState;
 
+static const OLED* viewOLED;
 static MenuListState listState;
 static MenuBlink mainTick;
 static MenuBlink subtitleBlink;
 static const char* lastSubtitle;
+static uint8_t slideSource[OLED_PAGES][OLED_WIDTH];
+static uint8_t slideTarget[OLED_PAGES][OLED_WIDTH];
 
 static void MenuBlinksReset()
 {
@@ -24,8 +30,9 @@ static void MenuBlinksReset()
     MenuBlinkReset(&subtitleBlink, now);
 }
 
-void MenuViewInit()
+void MenuViewInit(const OLED* display)
 {
+    viewOLED = display;
     listState = (MenuListState){0};
     MenuViewResume();
 }
@@ -38,17 +45,36 @@ void MenuViewResume()
 
 void MenuViewCaptureSource()
 {
-    OLEDSlideCaptureSource(&oled);
+    OLEDReadBuffer(viewOLED, slideSource);
 }
 
 void MenuViewCaptureTarget()
 {
-    OLEDSlideCaptureTarget(&oled);
+    OLEDReadBuffer(viewOLED, slideTarget);
 }
 
 void MenuViewSlide(int16_t offset)
 {
-    OLEDSlideCompose(&oled, (uint8_t)(offset < 0 ? -offset : offset), offset < 0);
+    uint8_t pageBuffer[OLED_WIDTH];
+    uint8_t isRight = offset < 0;
+    uint16_t absOffset = (uint16_t)(isRight ? -offset : offset);
+    uint8_t page;
+    uint16_t x;
+
+    if (absOffset > OLED_WIDTH)
+        absOffset = OLED_WIDTH;
+
+    for (page = MENU_SLIDE_FIRST_PAGE; page < MENU_SLIDE_END_PAGE; page++)
+    {
+        for (x = 0; x < OLED_WIDTH; x++)
+        {
+            if (isRight)
+                pageBuffer[x] = x < absOffset ? slideTarget[page][OLED_WIDTH - absOffset + x] : slideSource[page][x - absOffset];
+            else
+                pageBuffer[x] = x < OLED_WIDTH - absOffset ? slideSource[page][x + absOffset] : slideTarget[page][x - (OLED_WIDTH - absOffset)];
+        }
+        OLEDWritePage(viewOLED, page, pageBuffer);
+    }
 }
 
 void MenuShowTitle(const char* title, uint32_t blinkTime, uint8_t isFullRedraw)
@@ -62,14 +88,14 @@ void MenuShowTitle(const char* title, uint32_t blinkTime, uint8_t isFullRedraw)
 
     if (isFullRedraw)
     {
-        OLEDShowString(&oled, 1, column, title);
+        OLEDShowString(viewOLED, 1, column, title);
         return;
     }
 
     if (blinkTime == 0)
         return;
 
-    OLEDShowLine(&oled, 1, mainTick.isVisible ? column : 1, mainTick.isVisible ? title : "", 0);
+    OLEDShowLine(viewOLED, 1, mainTick.isVisible ? column : 1, mainTick.isVisible ? title : "", 0);
 }
 
 void MenuShowSubtitle(const char* text, uint32_t blinkTime)
@@ -81,17 +107,17 @@ void MenuShowSubtitle(const char* text, uint32_t blinkTime)
     }
     if (!text || !MenuBlinkUpdate(&subtitleBlink, TimerGetTick(), blinkTime))
     {
-        OLEDShowLine(&oled, 2, 1, "", 0);
+        OLEDShowLine(viewOLED, 2, 1, "", 0);
         return;
     }
 
-    OLEDShowLine(&oled, 2, OLEDGetCenterColumn(text), text, 0);
+    OLEDShowLine(viewOLED, 2, OLEDGetCenterColumn(text), text, 0);
 }
 
 void MenuShowSign(uint8_t line, uint8_t column, uint32_t blinkTime)
 {
     uint8_t isVisible = !blinkTime || mainTick.isVisible;
-    OLEDShowCharEx(&oled, line, column, isVisible ? '>' : ' ', 1);
+    OLEDShowCharEx(viewOLED, line, column, isVisible ? '>' : ' ', 1);
 }
 
 void MenuShowList(const char* const* items, uint8_t count, uint8_t index, uint8_t isFullRedraw)
@@ -109,7 +135,7 @@ void MenuShowList(const char* const* items, uint8_t count, uint8_t index, uint8_
 
     if (isFullRedraw)
     {
-        OLEDClear(&oled);
+        OLEDClear(viewOLED);
         MenuSlideStart(&anim->slide, targetY, targetY, now, 0);
         anim->isDrawn = 0;
         anim->isSettled = 0;
@@ -128,8 +154,8 @@ void MenuShowList(const char* const* items, uint8_t count, uint8_t index, uint8_
     if (isMoved || !anim->isDrawn)
     {
         for (i = 0; i < count; i++)
-            OLEDShowLine(&oled, (uint8_t)(3U + i), 4, items[i], 0);
-        OLEDInvertRows(&oled, (uint8_t)anim->slide.current, 8U);
+            OLEDShowLine(viewOLED, (uint8_t)(3U + i), 4, items[i], 0);
+        OLEDInvertRows(viewOLED, (uint8_t)anim->slide.current, 8U);
         anim->isDrawn = 1;
     }
 
@@ -166,10 +192,62 @@ void MenuShowButtonConfig(const char* label1, const char* label2, const char* la
     }
     line[pos] = '\0';
 
-    OLEDShowLine(&oled, 8, OLEDGetCenterColumn(line), line, 0);
+    OLEDShowLine(viewOLED, 8, OLEDGetCenterColumn(line), line, 0);
 }
 
 void MenuShowPopup(const char* line1, const char* line2)
 {
-    OLEDShowPopup(&oled, line1, line2);
+    uint8_t pageBuffer[OLED_WIDTH];
+    uint8_t page;
+    uint8_t x;
+    uint8_t border;
+
+    for (page = 2; page <= 6; page++)
+    {
+        border = 0x00U;
+        if (page == 2)
+            border = 0x01U;
+        else if (page == 6)
+            border = 0x80U;
+        for (x = 0; x < OLED_WIDTH; x++)
+        {
+            pageBuffer[x] = x > 4 && x < 123 ? border : 0x00U;
+            if (x == 4 || x == 123)
+                pageBuffer[x] = 0xFFU;
+        }
+
+        OLEDWritePage(viewOLED, page, pageBuffer);
+    }
+
+    if (line1)
+        OLEDShowString(viewOLED, 4, OLEDGetCenterColumn(line1), line1);
+    if (line2)
+        OLEDShowString(viewOLED, 6, OLEDGetCenterColumn(line2), line2);
+}
+
+void MenuFormatValue(char* text, const char* label, float value, uint8_t isValid)
+{
+    long scaled;
+    long magnitude;
+
+    if (!isValid || !isfinite(value) || fabsf(value) > 99999.0f)
+    {
+        snprintf(text, 22, "%s: --", label);
+        return;
+    }
+    scaled = lroundf(value * 1000.0f);
+    magnitude = scaled < 0 ? -scaled : scaled;
+    snprintf(text, 22, "%s:%s%ld.%03ld", label, scaled < 0 ? "-" : "", magnitude / 1000, magnitude % 1000);
+}
+
+void MenuShowStatus(const MenuStatusData* data, uint8_t isFullRedraw)
+{
+    uint8_t i;
+
+    if (isFullRedraw)
+        OLEDClear(viewOLED);
+    MenuShowTitle(data->title, 0, isFullRedraw);
+    for (i = 0; i < 6; i++)
+        OLEDShowLine(viewOLED, i + 2U, 1, data->lines[i], 0);
+    MenuShowButtonConfig(data->buttons[0], data->buttons[1], data->buttons[2], data->buttons[3]);
 }

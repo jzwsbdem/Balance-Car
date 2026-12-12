@@ -8,12 +8,14 @@ typedef struct
     uint32_t nextTick;
     uint32_t period;
     TaskFunction function;
+    TaskPriority priority;
     TaskStatus status;
 }
 SchedulerTask;
 
 static SchedulerTask tasks[MAX_TASKS];
 static uint8_t isProcessing;
+static uint8_t nextBackground;
 
 static uint8_t TaskFind(TaskFunction function)
 {
@@ -38,13 +40,19 @@ void SchedulerInit()
 
     for (index = 0; index < MAX_TASKS; index++)
         tasks[index] = (SchedulerTask){0};
+    nextBackground = 0;
 }
 
 uint8_t TaskRegister(uint32_t period, TaskFunction function)
 {
+    return TaskRegisterPriority(period, function, taskPriorityNormal);
+}
+
+uint8_t TaskRegisterPriority(uint32_t period, TaskFunction function, TaskPriority priority)
+{
     uint8_t index;
 
-    if (!function || !period || period > INT32_MAX)
+    if (!function || !period || period > INT32_MAX || priority > taskPriorityBackground)
         return 0;
     if (TaskFind(function) < MAX_TASKS)
         return 1;
@@ -57,6 +65,7 @@ uint8_t TaskRegister(uint32_t period, TaskFunction function)
             tasks[index].period = period;
             tasks[index].nextTick = TimerGetTick() + period;
             tasks[index].function = function;
+            tasks[index].priority = priority;
 
             return 1;
         }
@@ -130,44 +139,66 @@ uint8_t TaskGetStatus(TaskFunction function, TaskStatus* status)
 
 void TaskProcess()
 {
-    SchedulerTask* task;
-    TaskFunction function;
-    uint32_t now, late, start, runUs;
-    uint8_t index;
+    uint32_t ran = 0;
+    uint8_t ranBackground = 0;
 
     if (isProcessing)
         return;
 
     isProcessing = 1;
-
-    for (index = 0; index < MAX_TASKS; index++)
+    for (;;)
     {
-        task = &tasks[index];
-        function = task->function;
+        uint32_t now = TimerGetTick();
+        uint8_t selected = MAX_TASKS;
+        uint8_t criticalDueAgain = 0;
 
-        if (!function)
-            continue;
 
-        now = TimerGetTick();
-        late = now - task->nextTick;
+        for (uint8_t offset = 0; offset < MAX_TASKS; offset++)
+        {
+            uint8_t index = (nextBackground + offset) % MAX_TASKS;
+            const SchedulerTask* task = &tasks[index];
 
-        if (late > INT32_MAX)
-            continue;
+            if (!task->function || now - task->nextTick > INT32_MAX)
+                continue;
+            if (ran & (1UL << index))
+            {
+                if (task->priority <= taskPriorityBalance)
+                    criticalDueAgain = 1;
+                continue;
+            }
+            if (ranBackground && task->priority == taskPriorityBackground)
+                continue;
+            if (selected == MAX_TASKS || task->priority < tasks[selected].priority)
+                selected = index;
+        }
+        if (selected == MAX_TASKS || (criticalDueAgain && tasks[selected].priority > taskPriorityBalance))
+            break;
 
+        SchedulerTask* task = &tasks[selected];
+        TaskFunction function = task->function;
+        uint32_t late = now - task->nextTick;
+
+        ran |= 1UL << selected;
+        if (task->priority == taskPriorityBackground)
+        {
+            ranBackground = 1;
+            nextBackground = (selected + 1U) % MAX_TASKS;
+        }
         task->status.missedCount += late / task->period;
+        if (late > task->status.maxLateMs)
+            task->status.maxLateMs = late;
         task->nextTick = now + task->period - late % task->period;
 
-        start = DelayGetCycleCount();
+        uint32_t start = DelayGetCycleCount();
         function();
-        runUs = DelayCyclesToUs(DelayGetCycleCount() - start);
+        uint32_t runUs = DelayCyclesToUs(DelayGetCycleCount() - start);
 
-        if (task->function != function)
-            continue;
-
-        task->status.runCount++;
-        if (runUs > task->status.maxRunUs)
-            task->status.maxRunUs = runUs;
+        if (task->function == function)
+        {
+            task->status.runCount++;
+            if (runUs > task->status.maxRunUs)
+                task->status.maxRunUs = runUs;
+        }
     }
-
     isProcessing = 0;
 }
