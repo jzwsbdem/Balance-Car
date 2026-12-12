@@ -4,16 +4,40 @@
 #include "Scheduler.h"
 #include <string.h>
 
+#define OLED_TILE_WIDTH 16U
+#define OLED_TILES_PER_PAGE (OLED_WIDTH / OLED_TILE_WIDTH)
+#define OLED_TILE_FULL_MASK ((1U << OLED_TILES_PER_PAGE) - 1U)
+#define OLED_TOTAL_TILES (OLED_PAGES * OLED_TILES_PER_PAGE)
+#define OLED_REFRESH_PERIOD_MS 5U
+
 static const OLED* activeOLED;
-static uint8_t gram[8][128];
-static uint8_t dirtyMask;
-static uint8_t slideSource[8][128];
-static uint8_t slideTarget[8][128];
-static uint8_t isFullRefresh;
+static uint8_t gram[OLED_PAGES][OLED_WIDTH];
+static uint8_t sentGram[OLED_PAGES][OLED_WIDTH];
+static uint8_t dirtyTiles[OLED_PAGES];
+static uint8_t uncertainTiles[OLED_PAGES];
+static uint8_t nextTile;
 
 static uint8_t OLEDValid(const OLED* oled)
 {
     return oled && oled->bus && oled->address <= 0x7FU;
+}
+
+static void OLEDMarkDirty(uint8_t page, uint8_t x)
+{
+    dirtyTiles[page] |= (uint8_t)(1U << (x / OLED_TILE_WIDTH));
+}
+
+static void OLEDMarkAllDirty()
+{
+    memset(dirtyTiles, OLED_TILE_FULL_MASK, sizeof(dirtyTiles));
+}
+
+static uint8_t OLEDTilePending(uint8_t page, uint8_t tile)
+{
+    uint8_t mask = (uint8_t)(1U << tile);
+    uint8_t col = (uint8_t)(tile * OLED_TILE_WIDTH);
+
+    return (dirtyTiles[page] & mask) && ((uncertainTiles[page] & mask) || memcmp(&gram[page][col], &sentGram[page][col], OLED_TILE_WIDTH) != 0);
 }
 
 static uint8_t OLEDWriteCommand(const OLED* oled, uint8_t command)
@@ -21,12 +45,23 @@ static uint8_t OLEDWriteCommand(const OLED* oled, uint8_t command)
     return I2CBusWriteByte(oled->bus, oled->address, 0x00, command);
 }
 
+static uint8_t OLEDFlushTile(const OLED* oled, uint8_t page, uint8_t tile)
+{
+    uint8_t col = (uint8_t)(tile * OLED_TILE_WIDTH);
+    const uint8_t commands[] = { (uint8_t)(0xB0U | page), (uint8_t)(0x10U | (col >> 4)), (uint8_t)(col & 0x0FU) };
+
+    if (!I2CBusWriteArray(oled->bus, oled->address, 0x00, commands, sizeof(commands)))
+        return 0;
+
+    return I2CBusWriteArray(oled->bus, oled->address, 0x40, &gram[page][col], OLED_TILE_WIDTH);
+}
+
 static uint8_t OLEDFlushPage(const OLED* oled, uint8_t page)
 {
     if (!OLEDWriteCommand(oled, (uint8_t)(0xB0U | page)) || !OLEDWriteCommand(oled, 0x10U) || !OLEDWriteCommand(oled, 0x00U))
         return 0;
 
-    return I2CBusWriteArray(oled->bus, oled->address, 0x40, gram[page], 128);
+    return I2CBusWriteArray(oled->bus, oled->address, 0x40, gram[page], OLED_WIDTH);
 }
 
 static uint32_t OLEDPow(uint32_t x, uint32_t y)
@@ -47,6 +82,7 @@ uint8_t OLEDInit(const OLED* oled)
     };
     uint8_t i;
 
+    activeOLED = NULL;
     if (!OLEDValid(oled))
         return 0;
 
@@ -62,41 +98,58 @@ uint8_t OLEDInit(const OLED* oled)
     }
 
     memset(gram, 0, sizeof(gram));
-    dirtyMask = 0;
-    for (i = 0; i < 8; i++)
+    memset(dirtyTiles, 0, sizeof(dirtyTiles));
+    nextTile = 0;
+    for (i = 0; i < OLED_PAGES; i++)
     {
         if (!OLEDFlushPage(oled, i))
             return 0;
     }
 
-    if (!OLEDWriteCommand(oled, 0xAF))
+    if (!OLEDWriteCommand(oled, 0xAF) || !TaskRegisterPriority(OLED_REFRESH_PERIOD_MS, OLEDRefreshTask, taskPriorityBackground))
         return 0;
-
+    memset(sentGram, 0, sizeof(sentGram));
+    memset(uncertainTiles, 0, sizeof(uncertainTiles));
     activeOLED = oled;
-    return TaskRegister(10, OLEDRefreshTask);
+    return 1;
 }
 
 void OLEDRefreshTask()
 {
+    uint8_t offset;
+    uint8_t slot;
     uint8_t page;
-    uint8_t flushed = 0;
+    uint8_t tile;
+    uint8_t mask;
+    uint8_t col;
 
-    if (!activeOLED || dirtyMask == 0)
+    if (!activeOLED)
         return;
 
-    for (page = 0; page < 8; page++)
+    for (offset = 0; offset < OLED_TOTAL_TILES; offset++)
     {
-        if (!(dirtyMask & (1U << page)))
+        slot = (uint8_t)((nextTile + offset) % OLED_TOTAL_TILES);
+        page = (uint8_t)(slot / OLED_TILES_PER_PAGE);
+        tile = (uint8_t)(slot % OLED_TILES_PER_PAGE);
+        mask = (uint8_t)(1U << tile);
+        if (!OLEDTilePending(page, tile))
+        {
+            dirtyTiles[page] &= (uint8_t)~mask;
             continue;
+        }
 
-        if (!OLEDFlushPage(activeOLED, page))
+        nextTile = (uint8_t)((slot + 1U) % OLED_TOTAL_TILES);
+        if (!OLEDFlushTile(activeOLED, page, tile))
+        {
+            uncertainTiles[page] |= mask;
             return;
-
-        dirtyMask &= (uint8_t)~(1U << page);
-        if (++flushed >= 2U && !isFullRefresh)
-            return;
+        }
+        col = (uint8_t)(tile * OLED_TILE_WIDTH);
+        memcpy(&sentGram[page][col], &gram[page][col], OLED_TILE_WIDTH);
+        dirtyTiles[page] &= (uint8_t)~mask;
+        uncertainTiles[page] &= (uint8_t)~mask;
+        return;
     }
-    isFullRefresh = 0;
 }
 
 uint8_t OLEDProbe(const OLED* oled)
@@ -113,7 +166,7 @@ void OLEDClear(const OLED* oled)
         return;
 
     memset(gram, 0, sizeof(gram));
-    dirtyMask = 0xFFU;
+    OLEDMarkAllDirty();
 }
 
 uint8_t OLEDGetCenterColumn(const char* string)
@@ -156,7 +209,7 @@ static void OLEDWriteChar(uint8_t line, uint8_t column, char ch, uint8_t isInver
         if (gram[page][x + i] != data)
         {
             gram[page][x + i] = data;
-            dirtyMask |= (uint8_t)(1U << page);
+            OLEDMarkDirty(page, (uint8_t)(x + i));
         }
     }
 }
@@ -189,7 +242,6 @@ void OLEDShowLine(const OLED* oled, uint8_t line, uint8_t column, const char* st
     uint8_t startX;
     uint8_t mask;
     uint8_t i;
-    uint8_t isChanged = 0;
 
     if (!OLEDValid(oled) || line < 1 || line > 8 || column < 1 || column > 21)
         return;
@@ -203,14 +255,14 @@ void OLEDShowLine(const OLED* oled, uint8_t line, uint8_t column, const char* st
         if (gram[page][x] != mask)
         {
             gram[page][x] = mask;
-            isChanged = 1;
+            OLEDMarkDirty(page, x);
         }
         x++;
     }
 
     if (string)
     {
-        while (*string != '\0' && x + 6U <= 128U)
+        while (*string != '\0' && x + 6U <= OLED_WIDTH)
         {
             ch = *string++;
             if ((uint8_t)ch < 32U || (uint8_t)ch > 126U)
@@ -221,70 +273,22 @@ void OLEDShowLine(const OLED* oled, uint8_t line, uint8_t column, const char* st
                 if (gram[page][x] != data)
                 {
                     gram[page][x] = data;
-                    isChanged = 1;
+                    OLEDMarkDirty(page, x);
                 }
                 x++;
             }
         }
     }
 
-    while (x < 128U)
+    while (x < OLED_WIDTH)
     {
         if (gram[page][x] != mask)
         {
             gram[page][x] = mask;
-            isChanged = 1;
+            OLEDMarkDirty(page, x);
         }
         x++;
     }
-
-    if (isChanged)
-        dirtyMask |= (uint8_t)(1U << page);
-}
-
-void OLEDShowPopup(const OLED* oled, const char* line1, const char* line2)
-{
-    uint8_t isChanged;
-    uint8_t data;
-    uint8_t page;
-    uint8_t x;
-
-    if (!OLEDValid(oled))
-        return;
-
-    for (page = 2; page <= 6; page++)
-    {
-        isChanged = 0;
-
-        for (x = 0; x < 128; x++)
-        {
-            data = 0x00U;
-
-            if (x == 4 || x == 123)
-                data = 0xFFU;
-            else if (x > 4 && x < 123)
-            {
-                if (page == 2)
-                    data = 0x01U;
-                else if (page == 6)
-                    data = 0x80U;
-            }
-
-            if (gram[page][x] != data)
-            {
-                gram[page][x] = data;
-                isChanged = 1;
-            }
-        }
-
-        if (isChanged)
-            dirtyMask |= (uint8_t)(1U << page);
-    }
-
-    if (line1)
-        OLEDShowString(oled, 4, OLEDGetCenterColumn(line1), line1);
-    if (line2)
-        OLEDShowString(oled, 6, OLEDGetCenterColumn(line2), line2);
 }
 
 void OLEDInvertRows(const OLED* oled, uint8_t y, uint8_t height)
@@ -305,10 +309,10 @@ void OLEDInvertRows(const OLED* oled, uint8_t y, uint8_t height)
         page = (uint8_t)(row / 8U);
         bit = (uint8_t)(1U << (row % 8U));
 
-        for (x = 0; x < 128U; x++)
+        for (x = 0; x < OLED_WIDTH; x++)
             gram[page][x] ^= bit;
 
-        dirtyMask |= (uint8_t)(1U << page);
+        dirtyTiles[page] = OLED_TILE_FULL_MASK;
     }
 }
 
@@ -376,40 +380,36 @@ void OLEDShowBinNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t num
         OLEDWriteChar(line, (uint8_t)(column + i), (char)(((number >> (length - i - 1)) & 1U) + '0'), 0);
 }
 
-void OLEDSlideCaptureSource(const OLED* oled)
+void OLEDReadBuffer(const OLED* oled, uint8_t buffer[OLED_PAGES][OLED_WIDTH])
 {
-    if (OLEDValid(oled))
-        memcpy(slideSource, gram, sizeof(gram));
+    if (!OLEDValid(oled) || !buffer)
+        return;
+
+    memcpy(buffer, gram, sizeof(gram));
 }
 
-void OLEDSlideCaptureTarget(const OLED* oled)
+void OLEDWritePage(const OLED* oled, uint8_t page, const uint8_t data[OLED_WIDTH])
 {
-    if (OLEDValid(oled))
-        memcpy(slideTarget, gram, sizeof(gram));
+    uint8_t x;
+
+    if (!OLEDValid(oled) || page >= OLED_PAGES || !data)
+        return;
+
+    for (x = 0; x < OLED_WIDTH; x++)
+    {
+        if (gram[page][x] != data[x])
+        {
+            gram[page][x] = data[x];
+            OLEDMarkDirty(page, x);
+        }
+    }
 }
 
-void OLEDSlideCompose(const OLED* oled, uint8_t offset, uint8_t isRight)
+void OLEDRequestFullRefresh(const OLED* oled)
 {
-    uint16_t x;
-    uint8_t page;
-    uint8_t data;
-
     if (!OLEDValid(oled))
         return;
-    if (offset > 128U)
-        offset = 128U;
-    for (page = 0; page < 8U; page++)
-        for (x = 0; x < 128U; x++)
-        {
-            if (isRight)
-                data = x < offset ? slideTarget[page][128U - offset + x] : slideSource[page][x - offset];
-            else
-                data = x < 128U - offset ? slideSource[page][x + offset] : slideTarget[page][x - (128U - offset)];
-            if (gram[page][x] != data)
-            {
-                gram[page][x] = data;
-                dirtyMask |= (uint8_t)(1U << page);
-            }
-        }
-    isFullRefresh = 1;
+
+    memset(uncertainTiles, OLED_TILE_FULL_MASK, sizeof(uncertainTiles));
+    OLEDMarkAllDirty();
 }

@@ -1,5 +1,6 @@
 #include "I2CBus.h"
 #include "Delay.h"
+#include "Critical.h"
 
 #define I2C_DEFAULT_TIMEOUT_MS 5U
 
@@ -133,6 +134,51 @@ uint8_t I2CBusReadArray(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t
 
     I2CBusSoftStop(bus);
     return isSuccess;
+}
+
+uint8_t I2CBusIsReady(const I2CBus* bus)
+{
+    if (!bus || !bus->handle)
+        return 0;
+
+    return HAL_I2C_GetState(bus->handle) == HAL_I2C_STATE_READY && !__HAL_I2C_GET_FLAG(bus->handle, I2C_FLAG_BUSY);
+}
+
+uint8_t I2CBusReadArrayAsync(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t* buffer, uint16_t length)
+{
+    if (!bus || !bus->handle || address > 0x7FU || !buffer || length == 0)
+        return 0;
+
+    if (!I2CBusIsReady(bus))
+        return 0;
+
+    return HAL_I2C_Mem_Read_IT(bus->handle, (uint16_t)(address << 1), reg, I2C_MEMADD_SIZE_8BIT, buffer, length) == HAL_OK;
+}
+
+uint8_t I2CBusReset(const I2CBus* bus)
+{
+    uint32_t primask;
+
+    if (!bus || !bus->handle || !bus->handle->Instance)
+        return 0;
+
+    primask = CriticalEnter();
+    __HAL_I2C_DISABLE_IT(bus->handle, I2C_IT_EVT | I2C_IT_BUF | I2C_IT_ERR);
+    __HAL_I2C_DISABLE(bus->handle);
+    CriticalExit(primask);
+
+    if (HAL_I2C_DeInit(bus->handle) != HAL_OK)
+        return 0;
+    if (HAL_I2C_Init(bus->handle) != HAL_OK)
+    {
+        __HAL_I2C_DISABLE(bus->handle);
+        return 0;
+    }
+    if (I2CBusIsReady(bus))
+        return 1;
+
+    __HAL_I2C_DISABLE(bus->handle);
+    return 0;
 }
 
 void I2CBusSoftStart(const I2CBus* bus)

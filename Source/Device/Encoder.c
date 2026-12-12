@@ -57,6 +57,16 @@ uint8_t EncoderStop(Encoder* encoder)
     return 1;
 }
 
+void EncoderReset(Encoder* encoder)
+{
+    if (!encoder || !encoder->isInitialized)
+        return;
+    encoder->previousCounter = (uint16_t)__HAL_TIM_GET_COUNTER(encoder->handle);
+    encoder->countDelta = 0;
+    encoder->speedRPM = 0.0f;
+    encoder->isSpeedValid = 0;
+}
+
 uint8_t EncoderUpdate(Encoder* encoder, uint32_t sampleMs)
 {
     uint16_t currentCounter, difference;

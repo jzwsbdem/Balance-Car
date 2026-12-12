@@ -19,3 +19,4 @@ void KeyScanTask();
 uint8_t KeyIsPressed(const Key* key);
 uint8_t KeyTakePressed(Key* key);
 uint8_t KeyTakeReleased(Key* key);
+void KeyTrigger(Key* key);
