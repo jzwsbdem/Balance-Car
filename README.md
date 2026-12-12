@@ -2,470 +2,1261 @@
 
 Powered by JZWSBDEM [Narcissus-Technology]
 
-基于 **STM32F407ZGTx**（STM32CubeMX + HAL 库 + Keil MDK-ARM V5，168 MHz）的两轮平衡小车嵌入式固件工程。
+## Project Introduction
 
-## 目录结构与分层
+A two-wheeled self-balancing vehicle firmware project based on the **STM32F407ZGT6**, developed with **STM32CubeMX, the STM32 HAL library, and Keil MDK-ARM V5**. The MCU runs at **168 MHz**.
+
+The project combines MPU6050 attitude estimation, encoder-based odometry, cascaded speed and pitch control, line tracking, path recording and replay, and remote control. Five operating modes are available through the OLED menu:
+
+| Mode | Function |
+| --- | --- |
+| **I — Balance Hold** | Maintain balance and use a position loop to return after forward or backward displacement along the vehicle's heading. |
+| **II — Single Loop** | Follow A → B → C → D → A, signal at each waypoint, and stop at the finish, with a 30-second time limit. |
+| **III — Figure Eight** | Repeat A → C → B → D → A for four laps, signal at each waypoint, and stop after the final lap. |
+| **IV — Path Replay** | Record a supported manually pushed path, optionally save it to Flash, and replay it after manual alignment at the starting position and heading. Maintain balance at the destination. |
+| **V — Remote Control** | Accept Bluetooth or browser-based serial commands for speed and steering, with input timeout handling and position hold after stopping. |
+
+An OLED interface and a browser-based serial console provide parameter tuning, status monitoring, and fault information. Parameters and recorded paths use CRC-checked A/B Flash storage. Adaptive complementary filtering supplies the main attitude estimate; Kalman and Mahony estimates run in parallel for comparison.
+
+The firmware is organized into **Board, Device, System, Control, Menu, Algorithm, Logic, Page, and Util** layers. Shared mode control is managed by `Car`, fault reporting by `Reporter`, and output protection by TIM6 and the independent watchdog.
+
+**Current status:** The main software flows for all five modes are implemented. Hardware integration, controller tuning, timing, positioning accuracy, and repeatability remain to be verified on the physical vehicle.
+
+## Module Details
+
+<details>
+<summary><strong>1. Board (Hardware Bindings and Interrupt Routing)</strong></summary>
+
+Location: `Source/Board/`
+
+The Board layer connects reusable device drivers to this vehicle's CubeMX peripherals and GPIO definitions. It owns the shared hardware instances, coordinates initialization, exposes initialization results, and routes HAL callbacks. Device protocols remain in Device; control and operating-mode decisions remain in higher layers.
+
+### 1.1 Board (Hardware Instances and Startup)
+
+Files: `Source/Board/Board.h` / `Source/Board/Board.c`
+
+The current hardware bindings are:
+
+| Instance | Binding / configuration |
+| --- | --- |
+| `debugSerial` | USART1. |
+| `bluetoothSerial`, `bluetooth` | USART2 and its Bluetooth command parser. |
+| `mpu6050` | Hardware I2C2, 7-bit address `0x68`, blocking bus timeout 3 ms. |
+| `greyscale` | Software I2C using `TRACK_SCL` / `TRACK_SDA`, delay setting 5 us, address `0x4C`. |
+| `oled` | Software I2C using `OLED_SCL` / `OLED_SDA`, delay setting 1 us, address `0x3C`. |
+| `motorLeft`, `motorRight` | TIM8 CH3 / TIM4 CH3, with `MOTOR_A_*` / `MOTOR_B_*` direction pins. Both direction-inversion defaults are `0`. |
+| `encoderLeft`, `encoderRight` | TIM3 / TIM1. Both default to `13 × 4 × 20.409` counts per wheel revolution and direction inversion `1`. |
+| `led1`, `led2` | `CAR_LED1` / `CAR_LED2`, active low. |
+| `buzzer` | `BUZZER`, active high. |
+| `key1` to `key4` | `KEY1` to `KEY4`, active low. |
+
+GPIO pin numbers, alternate functions, peripheral clocks, and timer setup come from the CubeMX-generated configuration. The encoder ratio above is the board default; application parameter loading can apply the saved calibration.
+
+| Interface | Description |
+| --- | --- |
+| `BoardInit()` | Reset hardware status; initialize Timer, Delay, and Scheduler; initialize LEDs, buzzer, keys, OLED, both serial instances, and Bluetooth parsing. |
+| `BoardMotionInit()` | Initialize motors, start encoders, initialize MPU6050 and greyscale acquisition, then start the TIM6 safety interrupt. Record motor, encoder, and IMU initialization failures through Reporter. |
+| `BoardProcess()` | Poll both serial instances to retry reception and advance queued transmission. |
+| `BoardMotionEmergencyStop()` | Directly disable motor PWM output registers and set both bridge direction pairs high. Used by the TIM6 protection path and fatal-error handling. |
+| `BoardGetHardwareStatus()` | Return a read-only pointer to initialization flags, refreshing the IMU flag from its current driver state. |
+
+`BoardMotionInit()` returns `0` if TIM6 cannot start. A return value of `1` does **not** mean every peripheral initialized successfully: individual flags must still be checked by the control layers. `BoardHardwareStatus` contains OLED, IMU, both motors, both encoders, four keys, and greyscale flags. These are initialization results, not continuous health checks.
+
+The emergency stop bypasses HAL and normal PWM state bookkeeping so it can force the configured hardware into its braking state. Normal stop/start operations belong to Motor and Balance. IMU communication recovery belongs to `MPU6050Recover()` in the Device layer.
+
+### 1.2 BoardIRQ (HAL Callback Dispatch)
+
+File: `Source/Board/BoardIRQ.c`
+
+Centralizes the application's HAL callbacks and selects the matching device by peripheral handle. These are interrupt callbacks, not foreground application interfaces.
+
+| Callback | Dispatch |
+| --- | --- |
+| `HAL_TIM_PeriodElapsedCallback()` | TIM6 -> `BalanceSafetyTick()`. |
+| `HAL_UART_RxCpltCallback()` | USART1 / USART2 -> the matching `SerialOnRx()`. |
+| `HAL_UART_TxCpltCallback()` | USART1 / USART2 -> the matching `SerialOnTx()`. |
+| `HAL_UART_ErrorCallback()` | USART1 / USART2 -> the matching `SerialOnError()`. |
+| `HAL_I2C_MemRxCpltCallback()` | The IMU's hardware I2C handle -> `MPU6050OnRx()`. |
+| `HAL_I2C_ErrorCallback()` | The IMU's hardware I2C handle -> `MPU6050OnError()`. |
+
+</details>
+
+<details>
+<summary><strong>2. Device (Device Drivers)</strong></summary>
+
+Location: `Source/Device/`
+
+Device modules implement peripheral behavior using System services and configuration structures supplied by Board. They expose samples, input events, display operations, and actuator commands. Attitude estimation, line-position calculation, PID control, and mode state machines belong to higher layers.
+
+Unless otherwise stated, status-returning functions use `1` for success and `0` for failure. Modules below follow their order in the Keil project.
+
+### 2.1 DigitalOut (Shared GPIO Output)
+
+Files: `Source/Device/DigitalOut.h` / `Source/Device/DigitalOut.c`
+
+Provides the shared port, pin, and active-level implementation used by LED and Buzzer. GPIO mode configuration is supplied by CubeMX.
+
+| Interface | Description |
+| --- | --- |
+| `DigitalOutInit(const DigitalOut* device)` | Set the configured output inactive. |
+| `DigitalOutSet(const DigitalOut* device, uint8_t isOn)` | Convert logical on/off to the configured active-high or active-low GPIO level. |
+| `DigitalOutReverse(const DigitalOut* device)` | Toggle the pin inside a short interrupt-masked section. |
+
+### 2.2 Buzzer (Buzzer Output)
+
+Files: `Source/Device/Buzzer.h` / `Source/Device/Buzzer.c`
+
+A named wrapper around DigitalOut. `Buzzer` shares the DigitalOut structure, including active-level configuration.
+
+| Interface | Description |
+| --- | --- |
+| `BuzzerInit(const Buzzer* buzzer)` | Set the output to its inactive state. |
+| `BuzzerSet(const Buzzer* buzzer, BuzzerState state)` | Select `buzzerOn` or `buzzerOff`. |
+| `BuzzerReverse(const Buzzer* buzzer)` | Toggle the output level. |
+
+This driver only switches the GPIO. Beep duration and signaling sequences are handled by Indicator; it does not synthesize audio frequencies.
+
+### 2.3 Bluetooth (Remote Command Parsing)
+
+Files: `Source/Device/Bluetooth.h` / `Source/Device/Bluetooth.c`
+
+Parses incoming bytes into a `BluetoothCommand`: normalized `throttle` and `turn`, a horn flag, a millisecond timestamp, and a movement-valid flag. It does not configure module pairing or AT settings, poll UART itself, or drive the motors. Console supplies incoming bytes; remote-control logic applies command selection and timeout policy.
+
+| Interface | Description |
+| --- | --- |
+| `BluetoothInit(Bluetooth* bt)` | Validate the assigned Serial pointer, reset parser state, and mark the parser initialized. |
+| `BluetoothReset(Bluetooth* bt)` | Clear the pending command and incomplete text frame. Does not discard the Serial RX queue. |
+| `BluetoothFeedByte(Bluetooth* bt, uint8_t byte)` | Parse one byte using the current tick. |
+| `BluetoothFeedTimedByte(Bluetooth* bt, uint8_t byte, uint32_t tick)` | Parse one byte with its original receive timestamp. |
+| `BluetoothTakeCommand(Bluetooth* bt, BluetoothCommand* out)` | Copy a pending movement/horn command and consume its pending flags. |
+
+| Input | Command |
+| --- | --- |
+| `0` / `1` / `2` / `3` / `4` / `5` | Neutral / forward / reverse / positive turn / negative turn / horn. |
+| `$S` + newline | Neutral command. |
+| `$H` + newline | Horn command. |
+| `$J,throttle,turn` + newline | Signed integer percentages, converted to floats and clamped to `[-1, 1]`. Example: `$J,50,-20`. |
+
+Text command letters also accept lowercase; CR or LF completes a frame. The line buffer is 24 bytes including its terminator. Text commands retain the timestamp captured at the opening `$`. Horn-only input does not refresh an already pending movement command's timestamp. The parser stores the latest command rather than a command FIFO.
+
+### 2.4 Encoder (Wheel Count and Speed Sampling)
+
+Files: `Source/Device/Encoder.h` / `Source/Device/Encoder.c`
+
+Wraps a 16-bit timer in encoder mode. Each instance stores the previous counter, latest signed count delta, effective counts per wheel revolution, direction inversion, and speed validity. Timer ARR must be `65535`.
+
+| Interface | Description |
+| --- | --- |
+| `EncoderInit(Encoder* encoder)` | Validate timer/count configuration, clear the hardware counter and sampling state, and mark initialized. |
+| `EncoderStart(Encoder* encoder)` | Clear sampling state and the hardware counter, then start both encoder channels. An already started instance returns success. |
+| `EncoderStop(Encoder* encoder)` | Stop encoder channels and clear sampling state. |
+| `EncoderReset(Encoder* encoder)` | Rebase sampling to the current hardware count and clear delta/speed validity without clearing the hardware counter. |
+| `EncoderUpdate(Encoder* encoder, uint32_t sampleMs)` | Calculate signed modular count change and RPM using the supplied nonzero elapsed milliseconds. |
+| `EncoderGetCounter(const Encoder* encoder)` | Return a direction-adjusted signed 16-bit counter snapshot as `int32_t`. |
+| `EncoderGetDelta(const Encoder* encoder)` | Return the latest sampled count delta. |
+| `EncoderGetSpeedRPM(const Encoder* encoder)` | Return wheel RPM, or zero when the speed sample is invalid. |
+
+Counter wrap is handled by choosing the shorter signed modular change. Each sampling interval must therefore contain fewer than 32768 counts in magnitude; the exactly ambiguous half-range is rejected. `EncoderGetCounter()` is not an accumulated position. Odometry converts deltas into wheel travel and vehicle position; wheel-speed filtering also belongs above this driver.
+
+### 2.5 Greyscale (Eight-Channel Track Sensor)
+
+Files: `Source/Device/Greyscale.h` / `Source/Device/Greyscale.c`
+
+Communicates with the eight-channel I2C greyscale sensor. Initialization checks the sensor response and firmware version, enables all channels, and enables normalization on supported firmware (`version >= 0x36`). The driver maintains one active sensor and one shared cached frame.
+
+| Interface | Description |
+| --- | --- |
+| `GreyscaleInit(Greyscale* sensor)` | Initialize communication/configuration and register the 5 ms acquisition task. |
+| `GreyscaleTask()` | Advance staged analog/digital acquisition and error checks. |
+| `GreyscaleGetData()` | Return a read-only pointer to the shared cached `GreyscaleData`. |
+| `GreyscaleReadData(const Greyscale* sensor, GreyscaleData* data)` | Directly read the eight analog values and set their validity. Does not assemble a complete timestamped analog/digital frame. |
+| `GreyscaleReadDigital(const Greyscale* sensor, uint8_t* value)` | Directly read the eight-channel digital bit mask. |
+| `GreyscaleReadError(const Greyscale* sensor, uint8_t* error)` | Directly read the sensor error code. |
+
+The task normally starts analog sampling every 20 ms and completes digital acquisition on a following task invocation. A committed cache includes `values[8]`, `digital`, `frame`, `tick`, `error`, and `isValid`. Three consecutive failed acquisition cycles invalidate it; consumers also check sample age. Tracker performs line-position calculation and filtering.
+
+### 2.6 Key (Debounced Button Events)
+
+Files: `Source/Device/Key.h` / `Source/Device/Key.c`
+
+Supports up to eight registered keys, scanned every 10 ms with a 20 ms debounce interval. Each key stores its stable pressed state and separate pending press/release flags.
+
+| Interface | Description |
+| --- | --- |
+| `KeyInit(Key* key)` | Register a GPIO key and ensure the shared scan task is registered. |
+| `KeyScanTask()` | Sample keys and latch debounced transitions. |
+| `KeyIsPressed(const Key* key)` | Read the current stable pressed state without consuming an event. |
+| `KeyTakePressed(Key* key)` | Return and clear the pending press flag. |
+| `KeyTakeReleased(Key* key)` | Return and clear the pending release flag. |
+| `KeyTrigger(Key* key)` | Inject a pending press event without changing the physical stable state. |
+
+Event flags are latches, not event counters. The driver does not implement long-press or automatic-repeat behavior.
+
+### 2.7 LED (LED Output)
+
+Files: `Source/Device/LED.h` / `Source/Device/LED.c`
+
+A named DigitalOut wrapper for status LEDs. Board selects the active level; Indicator handles timed signaling.
+
+| Interface | Description |
+| --- | --- |
+| `LEDInit(const LED* led)` | Set the LED inactive. |
+| `LEDSet(const LED* led, LEDState state)` | Select `ledOn` or `ledOff`. |
+| `LEDReverse(const LED* led)` | Toggle the output level. |
+
+### 2.8 Motor (Signed PWM and Bridge States)
+
+Files: `Source/Device/Motor.h` / `Source/Device/Motor.c`
+
+Combines one PWM channel with two direction pins. `MotorSetDuty()` accepts a finite signed percentage in `[-100, 100]`, clamps larger magnitudes, applies direction inversion, and converts magnitude to PWM compare counts. Compare output is cleared before changing direction pins.
+
+| Interface | Description |
+| --- | --- |
+| `MotorInit(const Motor* motor)` | Initialize PWM and place the direction pins in the configured braking state. |
+| `MotorStart(const Motor* motor)` | Set the braking direction state and start PWM with zero compare. |
+| `MotorDisable(const Motor* motor)` | Apply braking, then stop the PWM channel. |
+| `MotorSetDuty(const Motor* motor, float duty)` | Apply signed duty to an initialized, started motor. Zero requests `MotorStop()`. |
+| `MotorStop(const Motor* motor)` | Use the same operation as `MotorBrake()`. |
+| `MotorBrake(const Motor* motor)` | Clear PWM compare and set both direction pins high; leave the PWM channel started. |
+| `MotorCoast(const Motor* motor)` | Set both direction pins low and PWM compare to a full period, following the current bridge wiring convention. |
+
+Brake and disable have different PWM start states. These pin combinations describe the current hardware convention and must be checked if the motor bridge changes. PID output generation and direction-sign calibration are handled above this driver.
+
+### 2.9 OLED (Buffered Display Driver)
+
+Files: `Source/Device/OLED.h` / `Source/Device/OLED.c`
+
+Drives a **128 × 64** monochrome I2C display with one shared active display and RAM framebuffer. The 6 × 8 font provides eight text lines and 21 complete character columns. Text line/column coordinates are **1-based**; raw page indexes and pixel row indexes are **0-based**.
+
+After initialization, drawing modifies RAM. A background task registered every 5 ms sends at most one pending **16-byte tile** per invocation, comparing against the last sent content and retrying uncertain tiles. Display refresh is gradual rather than an immediate full-frame transfer.
+
+| Interface | Description |
+| --- | --- |
+| `OLEDInit(const OLED* oled)` | Initialize the bus/display, synchronously clear its eight pages, enable the display, and register background refresh. |
+| `OLEDRefreshTask()` | Send at most one pending tile and update the sent-content cache. |
+| `OLEDProbe(const OLED* oled)` | Check the display's I2C acknowledgement. |
+| `OLEDClear(const OLED* oled)` | Clear the RAM framebuffer and mark it dirty. |
+| `OLEDGetCenterColumn(const char* string)` | Calculate a 1-based centered column for up to 21 characters. |
+| `OLEDShowChar(const OLED* oled, uint8_t line, uint8_t column, char ch)` | Draw one normal character. |
+| `OLEDShowCharEx(const OLED* oled, uint8_t line, uint8_t column, char ch, uint8_t isInverted)` | Draw one character with optional inversion. |
+| `OLEDShowString(const OLED* oled, uint8_t line, uint8_t column, const char* string)` | Draw a string from the specified text position. |
+| `OLEDShowLine(const OLED* oled, uint8_t line, uint8_t column, const char* string, uint8_t isInverted)` | Draw a text line with optional inversion. |
+| `OLEDInvertRows(const OLED* oled, uint8_t y, uint8_t height)` | Invert a range of pixel rows in RAM. |
+| `OLEDShowNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t number, uint8_t length)` | Draw an unsigned decimal number. |
+| `OLEDShowSignedNum(const OLED* oled, uint8_t line, uint8_t column, int32_t number, uint8_t length)` | Draw a signed decimal number. |
+| `OLEDShowHexNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t number, uint8_t length)` | Draw an unsigned hexadecimal number. |
+| `OLEDShowBinNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t number, uint8_t length)` | Draw an unsigned binary number. |
+| `OLEDReadBuffer(const OLED* oled, uint8_t buffer[OLED_PAGES][OLED_WIDTH])` | Copy the RAM framebuffer into the supplied buffer; does not read display memory over I2C. |
+| `OLEDWritePage(const OLED* oled, uint8_t page, const uint8_t data[OLED_WIDTH])` | Replace one RAM page and mark it dirty. |
+| `OLEDRequestFullRefresh(const OLED* oled)` | Mark all tiles uncertain/dirty so the background task retransmits the complete framebuffer. |
+
+Menu composition, page navigation, animation, and error popups belong to Menu and Page. This driver supplies their drawing and refresh operations.
+
+### 2.10 OLEDFont (ASCII Font Data)
+
+Files: `Source/Device/OLEDFont.h` / `Source/Device/OLEDFont.c`
+
+Exports `const uint8_t oledFont6x8[95][6]`, containing six column bytes for each printable ASCII character from space (`0x20`) through tilde (`0x7E`). This is a read-only font asset used by OLED and has no public functions.
+
+### 2.11 MPU6050 (IMU Sampling and Recovery)
+
+Files: `Source/Device/MPU6050.h` / `Source/Device/MPU6050.c`
+
+Initializes the IMU, decodes accelerometer/gyroscope/temperature samples, manages asynchronous reads, and recovers its hardware I2C connection. The configuration uses a 200 Hz sample rate, DLPF setting `3`, accelerometer range ±4 g, and gyroscope range ±1000 degrees/s. Initialization validates identity, performs a device reset, writes configuration, and reads settings back.
+
+`MPU6050Raw` contains signed raw counts. `MPU6050Data` contains acceleration in **m/s²**, angular velocity in **rad/s**, and temperature in **degrees Celsius**. Bias calibration, coordinate interpretation, and attitude filters belong to Estimator and Algorithm.
+
+| Interface | Description |
+| --- | --- |
+| `MPU6050Init(MPU6050* mpu)` | Reset and configure the sensor, preserving identity/diagnostic fields and initialization status. |
+| `MPU6050Recover(MPU6050* mpu)` | Mark the sensor uninitialized, reset its hardware I2C peripheral, and rerun sensor initialization. This is a blocking recovery operation. |
+| `MPU6050GetID(const MPU6050* mpu, uint8_t* id)` | Read the identity register. |
+| `MPU6050CheckReady(const MPU6050* mpu, uint8_t* isReady)` | Read the data-ready status; function success and sample readiness are separate results. |
+| `MPU6050ReadRaw(const MPU6050* mpu, MPU6050Raw* data)` | Blocking read of the 14-byte raw sample. |
+| `MPU6050ReadData(const MPU6050* mpu, MPU6050Data* data)` | Blocking read and unit conversion. |
+| `MPU6050StartRead(MPU6050* mpu)` | Start an interrupt-driven 15-byte status-plus-sample read. Requires hardware I2C. |
+| `MPU6050ResetRead(MPU6050* mpu)` | Reset hardware I2C and clear pending asynchronous flags without rerunning the sensor configuration. |
+| `MPU6050TakeData(MPU6050* mpu, MPU6050Data* data, uint32_t* tick)` | Consume a completed sample if its data-ready bit is set. Optionally return its completion timestamp. |
+| `MPU6050TakeError(MPU6050* mpu)` | Return and clear the pending asynchronous error flag. |
+| `MPU6050OnRx(MPU6050* mpu)` | Completion callback: capture the current tick, mark data ready, and clear busy. |
+| `MPU6050OnError(MPU6050* mpu)` | Error callback: latch the error, discard ready state, and clear busy. |
+
+The async path stores one pending sample rather than a FIFO. The timestamp is captured at I2C completion, not at the sensor's physical sampling instant. BoardIRQ forwards completion/error events; Estimator controls sampling and recovery policy.
+
+</details>
+
+<details>
+<summary><strong>3. System (System Infrastructure)</strong></summary>
+
+Location: `Source/System/`
+
+The System layer provides interrupt protection, timekeeping, delays, cooperative task scheduling, I2C and PWM access, buffered serial communication, Flash storage, and watchdog supervision. Peripheral initialization is generated by CubeMX; hardware bindings are supplied by the Board layer. `Watchdog` also reads the Estimator and Balance states to supervise control progress.
+
+Unless otherwise stated, status-returning functions use `1` for success and `0` for failure. Time units are specified for each interface.
+
+### 3.1 Delay (DWT Delays and Execution-Time Measurement)
+
+Files: `Source/System/Delay.h` / `Source/System/Delay.c`
+
+Uses the Cortex-M4 DWT cycle counter for blocking delays and execution-time measurements without allocating a general-purpose timer.
+
+| Interface | Description |
+| --- | --- |
+| `DelayInit()` | Enable core tracing and `DWT->CYCCNT`, then reset the cycle counter. Call before using the other interfaces. |
+| `DelayUs(uint32_t microseconds)` | Busy-wait for the requested microseconds, split into chunks of at most 1,000 microseconds. |
+| `DelayMs(uint32_t milliseconds)` | Busy-wait in 1 ms steps. |
+| `DelayGetCycleCount()` | Return the current 32-bit CPU cycle count. |
+| `DelayCyclesToUs(uint32_t cycles)` | Convert a cycle count to integer microseconds using `SystemCoreClock`. |
+
+The scheduler uses cycle differences to measure callback duration. DWT delays do not run other cooperative tasks; interrupts may extend their wall-clock duration. Cycle differences must fit within one counter wrap.
+
+### 3.2 Scheduler (Cooperative Priority Scheduler)
+
+Files: `Source/System/Scheduler.h` / `Source/System/Scheduler.c`
+
+Manages up to **15 tasks** (`MAX_TASKS`) in the foreground. `TaskProcess()` selects due callbacks in this order:
 
 ```text
-SmartCarCode/
-├── Core/               # CubeMX 生成的外设初始化与主入口 (main.c)
-├── Drivers/            # CMSIS 与 STM32F4xx HAL 驱动库
-├── MDK-ARM/            # Keil MDK-ARM 工程文件
-└── Source/             # 用户应用与驱动代码（自底向上分层）
-    ├── System/         # 1. 系统基础层：临界区、时基、延时、调度器、I2C/PWM/串口封装
-    ├── Device/         # 2. 外设驱动层：数字输出、LED、按键、电机、编码器、OLED、MPU6050
-    ├── Board/          # 3. 板级支持层：硬件对象实例化、统一初始化与中断回调路由
-    ├── Algorithm/      # 4. 算法层：PID、互补滤波、姿态解算
-    ├── Menu/           # 5. 菜单交互层：OLED 多页菜单、列表/状态渲染与滑动动画
-    └── Control/        # 6. 顶层控制层：整车初始化与主循环编排
+Estimator -> Balance -> Normal -> Background
 ```
 
-## 模块关系总览
+These are software task priorities, separate from NVIC interrupt priorities. A running callback is not preempted by another scheduled callback. Deadlines are rechecked between callbacks, and each task slot runs at most once per `TaskProcess()` call. At most one background callback runs per call, with background selection rotated between passes. If a control task becomes due again, remaining lower-priority work is deferred to the next pass.
 
-```mermaid
-flowchart TD
-    Main["Core/Src/main.c (外设初始化与主循环)"]
+Missed periods are skipped while retaining the original deadline phase. `TaskStatus` records `runCount`, `missedCount`, `maxRunUs`, and `maxLateMs`.
 
-    subgraph UserCode["Source/ 用户代码"]
-        Control["6. Control 顶层控制层\nCar"]
-        Menu["5. Menu 菜单交互层\nMenuCore / MenuPage / MenuView / MenuAnim"]
-        Algorithm["4. Algorithm 算法层 (硬件无关)\nPID / (Filter)Complementary / Attitude"]
-        Board["3. Board 板级支持层\nBoard / BoardIRQ"]
-        Device["2. Device 外设驱动层\nDigitalOut / LED / Key / Motor / Encoder / OLED / MPU6050"]
-        System["1. System 系统基础层\nCritical / Timer / Delay / Scheduler / I2CBus / PWM / Serial"]
-    end
-
-    HAL["Drivers/ STM32F4 HAL & CMSIS"]
-
-    Main --> Control
-    Control --> Board
-    Control --> Algorithm
-    Control --> Menu
-    Control --> System
-
-    Menu --> Board
-    Menu --> Device
-    Menu --> System
-
-    Board --> Device
-    Board --> System
-
-    Device --> System
-    Device --> HAL
-    System --> HAL
-```
-
----
-
-## 1. System（系统基础层）
-
-位置：`Source/System/`
-
-提供与具体业务无关的底层基础设施，包括临界区保护、系统时基、高精度延时、协作式任务调度器以及硬件/软件外设总线封装（`I2CBus`、`PWM`、`Serial`）。上层模块统一通过这一层访问底层资源，降低对 HAL 细节的直接耦合。
-
-### 1.1 Critical（临界区保护）
-
-文件：`Source/System/Critical.h`
-
-基于 Cortex-M4 的 `PRIMASK` 寄存器与内存屏障（`__DMB()`）实现可嵌套的关中断临界区保护，用于主循环与中断上下文共享数据（如串口环形缓冲区）时的原子访问。
-
-| 接口 | 说明 |
+| Interface | Description |
 | --- | --- |
-| `CriticalEnter()` | 保存当前 `PRIMASK` 状态、关闭全局中断并插入内存屏障，返回进入前的 `primask` 供退出时恢复。 |
-| `CriticalExit(uint32_t primask)` | 插入内存屏障并按传入的 `primask` 恢复中断使能状态（支持嵌套调用）。 |
+| `SchedulerInit()` | Clear the task table and background cursor. Ignore the request while task processing is active. |
+| `TaskProcess()` | Execute eligible callbacks, advance their deadlines, and update timing statistics. Reentrant calls are ignored. |
+| `TaskRegister(uint32_t period, TaskFunction function)` | Register a normal-priority callback with a period in milliseconds. |
+| `TaskRegisterPriority(uint32_t period, TaskFunction function, TaskPriority priority)` | Register a callback at the specified priority. Periods must be between `1` and `INT32_MAX` ms. An already registered callback returns success without changing its settings. |
+| `TaskUnregister(TaskFunction function)` | Remove a callback and clear its scheduling state and statistics. |
+| `TaskSetPeriod(uint32_t period, TaskFunction function)` | Change an existing callback's period and schedule its next run relative to the current tick. |
+| `TaskGetPeriod(TaskFunction function)` | Return the registered period in milliseconds, or `0` if absent. |
+| `TaskGetNextTick(TaskFunction function)` | Return the scheduled next tick, or `0` if absent. |
+| `TaskExists(TaskFunction function)` | Check whether the callback is registered. |
+| `TaskGetCount()` | Return the number of registered callbacks. |
+| `TaskGetStatus(TaskFunction function, TaskStatus* status)` | Copy the callback's execution and deadline statistics into the supplied structure. |
 
-### 1.2 Timer（系统时基）
+Registration, removal, queries, and processing are foreground operations. Long callbacks delay other tasks; this scheduler does not replace independent output protection.
 
-文件：`Source/System/Timer.h` / `Source/System/Timer.c`
+### 3.3 Serial (Buffered Interrupt-Driven UART)
 
-对毫秒级系统滴答时基进行轻量抽象（当前底层基于 HAL `SysTick`），供调度器、按键消抖、菜单动画与姿态采样计算时间差。
+Files: `Source/System/Serial.h` / `Source/System/Serial.c`
 
-| 接口 | 说明 |
+Each `Serial` instance has **512-byte RX and TX ring buffers**, with one entry reserved to distinguish full from empty (**511 usable bytes per ring**). Each received byte also has a millisecond timestamp captured in the receive callback. Data transfers use HAL single-byte interrupts rather than DMA.
+
+The module records RX overflow, UART error, and TX rejection counts. TX enqueue operations accept a complete packet or reject it without a partial enqueue. Successful enqueue does not mean physical transmission has finished.
+
+| Interface | Description |
 | --- | --- |
-| `TimerInit()` | 初始化系统时基模块（预留入口，便于后续切换硬件定时器时基）。 |
-| `TimerGetTick()` | 获取当前毫秒级系统滴答计数（`uint32_t`，当前返回 `HAL_GetTick()`）。 |
+| `SerialInit(Serial* device)` | Preserve the assigned HAL handle, reset queues and counters, and attempt to start reception. |
+| `SerialPoll(Serial* device)` | Retry inactive reception and kick queued transmission. Called by foreground maintenance and internal receive/error handling. |
+| `SerialReadByte(Serial* device, uint8_t* byte)` | Consume one queued byte; return `0` if no byte is available or arguments are invalid. |
+| `SerialReadTimedByte(Serial* device, uint8_t* byte, uint32_t* tick)` | Consume one byte together with its receive timestamp in milliseconds. |
+| `SerialDiscardRx(Serial* device)` | Discard all currently queued RX bytes. Does not stop the UART receiver. |
+| `SerialSendArray(Serial* device, const uint8_t* data, uint16_t length)` | Enqueue the entire buffer and return `length`. If space is insufficient, increment `txRejectedCount` and return `0`. |
+| `SerialSendByte(Serial* device, uint8_t byte)` | Enqueue one byte and report success or failure. |
+| `SerialOnRx(Serial* device)` | Queue the received byte and timestamp, count overflow if full, and restart reception. |
+| `SerialOnTx(Serial* device)` | Advance the transmitted-byte tail and start the next queued byte. |
+| `SerialOnError(Serial* device)` | Count a UART error, synchronize the RX active flag with HAL state, and retry RX/TX startup. |
 
-### 1.3 Delay（DWT 周期计数与高精度延时）
+Public TX enqueue interfaces are **main-loop only**, matching the single-producer queue design. BoardIRQ forwards UART completion and error callbacks to the corresponding instance. Packet framing, command parsing, and remote-input timeout policy belong to higher layers.
 
-文件：`Source/System/Delay.h` / `Source/System/Delay.c`
+### 3.4 Timer (Millisecond Time Base)
 
-基于 Cortex-M4 的 `DWT->CYCCNT` 硬件周期计数器实现微秒/毫秒阻塞延时及代码耗时测量，不占用通用定时器。
+Files: `Source/System/Timer.h` / `Source/System/Timer.c`
 
-| 接口 | 说明 |
+A lightweight wrapper around the HAL millisecond tick, used for task deadlines, timeouts, input timestamps, and state-machine timing.
+
+| Interface | Description |
 | --- | --- |
-| `DelayInit()` | 使能 CoreDebug 跟踪与 DWT 周期计数器并清零 `CYCCNT`，必须在延时和耗时统计前调用。 |
-| `DelayUs(uint32_t microseconds)` | 阻塞延时指定微秒数（内部按 1000µs 分片防计数器溢出）。 |
-| `DelayMs(uint32_t milliseconds)` | 阻塞延时指定毫秒数。 |
-| `DelayGetCycleCount()` | 读取当前 CPU 周期计数值（`DWT->CYCCNT`），可用于高精度耗时打点。 |
-| `DelayCyclesToUs(uint32_t cycles)` | 将 CPU 周期数按当前 `SystemCoreClock` 换算为微秒数。 |
+| `TimerInit()` | Reserved initialization entry; currently performs no additional setup. |
+| `TimerGetTick()` | Return `HAL_GetTick()` as a `uint32_t` millisecond count. |
 
-### 1.4 Scheduler（协作式周期任务调度器）
+The counter wraps. Elapsed-time checks normally use unsigned subtraction. This time base follows HAL tick updates; it is not independent of interrupt execution.
 
-文件：`Source/System/Scheduler.h` / `Source/System/Scheduler.c`
+### 3.5 Watchdog (Independent Watchdog Supervision)
 
-前台协作式周期调度器，最多管理 `MAX_TASKS`（15）个任务；支持相位保持的周期推进、漏拍计数（`missedCount`）、运行次数（`runCount`）及单次最大执行耗时（`maxRunUs`）统计。所有任务操作与 `TaskProcess()` 仅在前台主循环调用。
+Files: `Source/System/Watchdog.h` / `Source/System/Watchdog.c`
 
-| 接口 | 说明 |
+Configures the STM32 independent watchdog and registers a **100 ms** supervision task. The IWDG uses divider **32** and reload **3999**, giving a **nominal 4-second** timeout; actual timing depends on the LSI oscillator.
+
+The watchdog is refreshed only when both Estimator and Balance task run counts have advanced. When motor output is enabled, Balance must also be Running and its last output update must be no more than **30 ms** old. A stopped or faulted controller can continue to satisfy watchdog supervision when output is disabled and both tasks remain alive.
+
+| Interface | Description |
 | --- | --- |
-| `SchedulerInit()` | 清空任务表并重置调度器状态（若正在执行 `TaskProcess()` 则忽略）。 |
-| `TaskProcess()` | 主循环轮询入口：检查所有已注册任务是否到期，依次执行到期回调并更新运行计数、漏拍数与最大耗时（带重入保护）。 |
-| `TaskRegister(uint32_t period, TaskFunction function)` | 注册周期任务（`period` 单位 ms，范围 `1 ~ INT32_MAX`）；若任务已存在则直接返回成功（`1`），表满或参数非法返回 `0`。 |
-| `TaskUnregister(TaskFunction function)` | 从任务表中注销指定任务并清空槽位。 |
-| `TaskSetPeriod(uint32_t period, TaskFunction function)` | 动态修改已注册任务的执行周期，并按当前时刻重新计算下次触发时间；成功返回 `1`。 |
-| `TaskGetPeriod(TaskFunction function)` | 查询指定任务的调度周期（ms）；未注册返回 `0`。 |
-| `TaskGetNextTick(TaskFunction function)` | 查询指定任务的下一次触发 tick；未注册返回 `0`。 |
-| `TaskExists(TaskFunction function)` | 判断指定任务函数是否已在任务表中注册（`1` 存在，`0` 不存在）。 |
-| `TaskGetCount()` | 返回当前已注册的有效任务总数。 |
-| `TaskGetStatus(TaskFunction function, TaskStatus* status)` | 读取指定任务的运行统计信息（`runCount`、`missedCount`、`maxRunUs`）；成功返回 `1`。 |
+| `WatchdogInit()` | Register supervision, start/configure the IWDG, and perform the initial reload. Return `0` if registration or the bounded setup wait fails. |
+| `WatchdogTask()` | Check task progress and output freshness; reload the IWDG only if all required conditions hold. |
 
-### 1.5 I2CBus（统一 I2C 总线封装）
+`CarInit()` initializes this module after loading parameters. Once started, the IWDG is not stopped by normal mode transitions. TIM6 supplies a separate fast output guard: its 5 ms interrupt normally stops unrefreshed output after approximately 30-35 ms. TIM6 protection remains in Balance/Board and depends on interrupt execution; the IWDG provides reset supervision rather than an equivalent fast motor cutoff.
 
-文件：`Source/System/I2CBus.h` / `Source/System/I2CBus.c`
+### 3.6 Critical (Interrupt-Masked Critical Sections)
 
-通过同一套 `I2CBus` 结构体同时支持 **HAL 硬件 I2C**（`handle != NULL`，默认超时 5ms）与 **GPIO 软件模拟 I2C**（`handle == NULL`），地址参数统一使用 7 位设备地址（`0x00 ~ 0x7F`）。
+File: `Source/System/Critical.h`
 
-| 接口 | 说明 |
+A header-only implementation for short atomic operations shared between the main loop and interrupt handlers. It saves `PRIMASK`, masks configurable interrupts, and uses `__DMB()` memory barriers. Nesting works when each exit restores the state saved by its matching entry.
+
+| Interface | Description |
 | --- | --- |
-| `I2CBusInit(const I2CBus* bus)` | 校验总线配置；硬件模式下直接确认句柄有效，软件模式下将 `SDA`/`SCL` 置高释放总线；成功返回 `1`。 |
-| `I2CBusProbe(const I2CBus* bus, uint8_t address)` | 探测指定 7 位地址从机是否在线应答（硬件调用 `HAL_I2C_IsDeviceReady`，软件发送地址并检测 ACK）。 |
-| `I2CBusWriteByte(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t data)` | 向指定从机的 8 位寄存器地址写入 1 字节数据；成功返回 `1`。 |
-| `I2CBusWriteArray(const I2CBus* bus, uint8_t address, uint8_t reg, const uint8_t* data, uint16_t length)` | 向指定从机的 8 位寄存器连续写入 `length` 字节数据；成功返回 `1`。 |
-| `I2CBusReadArray(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t* buffer, uint16_t length)` | 从指定从机的 8 位寄存器连续读取 `length` 字节数据到 `buffer`；成功返回 `1`。 |
-| `I2CBusSoftStart(const I2CBus* bus)` | 软件 I2C 底层原语：产生起始信号（START）。 |
-| `I2CBusSoftStop(const I2CBus* bus)` | 软件 I2C 底层原语：产生停止信号（STOP）。 |
-| `I2CBusSoftSendByte(const I2CBus* bus, uint8_t value)` | 软件 I2C 底层原语：按 MSB 优先发送 1 字节并返回是否收到从机 ACK（`1` 表示 ACK）。 |
-| `I2CBusSoftReceiveByte(const I2CBus* bus, uint8_t isAckEnabled)` | 软件 I2C 底层原语：接收 1 字节并根据 `isAckEnabled` 回复 ACK（`1`）或 NACK（`0`）。 |
+| `CriticalEnter()` | Save the current interrupt mask, disable configurable interrupts, and return the saved `uint32_t` mask. |
+| `CriticalExit(uint32_t primask)` | Restore the supplied interrupt mask after a memory barrier. It does not unconditionally enable interrupts. |
 
-### 1.6 PWM（定时器 PWM 封装）
+Keep these sections short. They do not block NMI or HardFault, and they do not provide a timing guarantee for code that leaves interrupts masked.
 
-文件：`Source/System/PWM.h` / `Source/System/PWM.c`
+### 3.7 PWM (Timer PWM Channel Access)
 
-对 STM32 通用/高级定时器通道的 PWM 输出进行状态管理与安全封装，支持占空比钳位及立即清零（绕过预装载立即归零），避免启停瞬间产生毛刺。
+Files: `Source/System/PWM.h` / `Source/System/PWM.c`
 
-| 接口 | 说明 |
+Wraps a timer handle and one channel (`CH1` to `CH4`) with initialization and start-state tracking. CubeMX supplies the timer frequency, mode, channel routing, and GPIO configuration. This module operates on compare counts; the Motor driver converts signed duty percentages into direction and compare values.
+
+| Interface | Description |
 | --- | --- |
-| `PWMInit(PWM* pwm)` | 校验定时器句柄、通道号（CH1~CH4）与 ARR 范围（`1 ~ 65534`），标记已初始化并将比较值清零；成功返回 `1`。 |
-| `PWMStart(PWM* pwm)` | 先清零比较值再启动对应通道的 PWM 输出（已启动则幂等返回 `1`）。 |
-| `PWMStop(PWM* pwm)` | 先清零比较值再停止对应通道的 PWM 输出（未启动则幂等返回 `1`）。 |
-| `PWMClear(PWM* pwm)` | 临时关闭通道输出与预装载位，将 CCR 立即清零后再恢复寄存器状态，确保比较值立刻归零。 |
-| `PWMSetCompare(PWM* pwm, uint32_t compare)` | 设置 PWM 比较值（自动限幅到 `[0, ARR + 1]`，可达到 100% 占空比）；成功返回 `1`。 |
-| `PWMGetPeriod(const PWM* pwm)` | 返回当前 PWM 周期计数值（`ARR + 1`）；未初始化返回 `0`。 |
+| `PWMInit(PWM* pwm)` | Validate the handle, channel, and ARR range (`1` to `65534`), mark the instance initialized, and clear its compare value. Reject an already started instance. |
+| `PWMStart(PWM* pwm)` | Clear the compare value, start the HAL PWM channel, and update software state. An already started instance returns success. |
+| `PWMStop(PWM* pwm)` | Clear the compare value before stopping the channel. An already stopped, initialized instance returns success. |
+| `PWMClear(PWM* pwm)` | Temporarily disable channel output and compare preload, write CCR to zero, then restore the previous enable and preload bits. |
+| `PWMSetCompare(PWM* pwm, uint32_t compare)` | Write a compare value, clamped to `[0, ARR + 1]`. Does not start the channel. |
+| `PWMGetPeriod(const PWM* pwm)` | Return `ARR + 1` in timer counts, or `0` when uninitialized. |
 
-### 1.7 Serial（中断驱动非阻塞串口）
+These functions manage normal PWM operation. The register-only emergency stop is implemented separately in the Board layer and is invoked by output protection and fatal-error handlers.
 
-文件：`Source/System/Serial.h` / `Source/System/Serial.c`
+### 3.8 I2CBus (Hardware and Software I2C)
 
-基于 HAL UART 单字节中断收发与 256 字节收发环形缓冲区（`SERIAL_BUFFER_SIZE`）的非阻塞串口驱动，记录接收溢出、硬件错误与发送拒绝计数。
+Files: `Source/System/I2CBus.h` / `Source/System/I2CBus.c`
 
-| 接口 | 说明 |
+Uses one `I2CBus` structure for two implementations:
+
+- **Hardware I2C:** `handle` points to a CubeMX-initialized HAL peripheral.
+- **Software I2C:** `handle` is `NULL`; GPIO ports, pins, and `delayUs` define the bit-banged bus.
+
+Device addresses are **7-bit addresses**; the wrapper performs the shift required by HAL. Register-addressed transfers use an 8-bit register address. Blocking hardware operations use `timeoutMs`, defaulting to **5 ms** when it is zero. Software transfers are synchronous GPIO operations and do not implement clock-stretch detection.
+
+| Interface | Description |
 | --- | --- |
-| `SerialInit(Serial* device)` | 保留 `handle` 并重置环形缓冲区、状态标志与错误计数，同时启动接收中断监听。 |
-| `SerialPoll(Serial* device)` | 在临界区内检查并补发未激活的接收中断与待发送队列，用于初始化及异常恢复。 |
-| `SerialReadByte(Serial* device, uint8_t* byte)` | 从接收环形缓冲区非阻塞取出 1 字节；成功返回 `1`，缓冲区空或参数无效返回 `0`。 |
-| `SerialSendArray(Serial* device, const uint8_t* data, uint16_t length)` | 非阻塞整包入队发送（all-or-nothing）：若发送缓冲区剩余空间不足则拒绝整包并递增 `txRejectedCount`、返回 `0`；成功入队并触发中断发送后返回 `length`。 |
-| `SerialSendByte(Serial* device, uint8_t byte)` | 非阻塞发送单字节（封装 `SerialSendArray`）；成功返回 `1`。 |
-| `SerialOnRx(Serial* device)` | 接收完成中断回调入口（由 `HAL_UART_RxCpltCallback` 路由）：将收到字节写入接收缓冲（满则累加 `rxOverflowCount`）并续启下一次接收。 |
-| `SerialOnTx(Serial* device)` | 发送完成中断回调入口（由 `HAL_UART_TxCpltCallback` 路由）：推进发送尾指针并继续发送队列中下一字节。 |
-| `SerialOnError(Serial* device)` | 串口错误中断回调入口（由 `HAL_UART_ErrorCallback` 路由）：累加 `errorCount`、同步接收状态并尝试重启收发。 |
+| `I2CBusInit(const I2CBus* bus)` | Accept a hardware-bus configuration, or validate software pins and release SDA/SCL high. Does not generate HAL peripheral configuration. |
+| `I2CBusProbe(const I2CBus* bus, uint8_t address)` | Check device acknowledgement using a hardware readiness probe or a software address transaction. |
+| `I2CBusWriteByte(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t data)` | Write one byte to an 8-bit device register. |
+| `I2CBusWriteArray(const I2CBus* bus, uint8_t address, uint8_t reg, const uint8_t* data, uint16_t length)` | Perform a blocking register write. |
+| `I2CBusReadArray(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t* buffer, uint16_t length)` | Perform a blocking register read. Software reads use a repeated START. |
+| `I2CBusReadArrayAsync(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t* buffer, uint16_t length)` | Start a hardware-only interrupt-driven register read when the bus is ready. Success means the request started, not that data is available. |
+| `I2CBusIsReady(const I2CBus* bus)` | Check that a hardware HAL handle is ready and its peripheral BUSY flag is clear. Returns `0` for a software bus. |
+| `I2CBusReset(const I2CBus* bus)` | Disable hardware I2C interrupts and the peripheral, reinitialize it through HAL, and check readiness. Returns `0` for a software bus. |
+| `I2CBusSoftStart(const I2CBus* bus)` | Generate a START condition on a valid software-bus configuration. |
+| `I2CBusSoftStop(const I2CBus* bus)` | Generate a STOP condition. |
+| `I2CBusSoftSendByte(const I2CBus* bus, uint8_t value)` | Send a byte MSB first and return the received ACK state (`1` means acknowledged). |
+| `I2CBusSoftReceiveByte(const I2CBus* bus, uint8_t isAckEnabled)` | Receive a byte and transmit ACK or NACK; return the received byte. |
 
----
+Software-bus pins require suitable open-drain configuration and pull-ups. The low-level software primitives assume a valid configuration. Async buffers must remain valid until completion or error handling finishes; BoardIRQ routes the HAL callbacks to the owning device driver. Hardware reset is peripheral reinitialization, not a software SCL-pulse bus-recovery sequence.
 
-## 2. Device（外设驱动层）
+### 3.9 Flash (A/B Persistent Storage)
 
-位置：`Source/Device/`
+Files: `Source/System/Flash.h` / `Source/System/Flash.c`
 
-基于 `System` 层与 HAL 库实现各类板载及外接器件的驱动，包括通用数字输出、LED、按键、直流电机、正交编码器、OLED 显示屏及 MPU6050 六轴惯性传感器。所有驱动均以结构体实例传参，不硬编码具体引脚。
+Stores application parameters and recorded paths in internal Flash. Each logical slot uses two independent **128 KB sectors**:
 
-### 2.1 DigitalOut（通用数字输出）
-
-文件：`Source/Device/DigitalOut.h` / `Source/Device/DigitalOut.c`
-
-对单路 GPIO 开关量输出进行封装，通过 `isActiveHigh` 屏蔽高/低电平有效差异，翻转操作使用临界区保护。
-
-| 接口 | 说明 |
-| --- | --- |
-| `DigitalOutInit(const DigitalOut* device)` | 初始化数字输出并将其置为关闭状态（`isOn = 0`）。 |
-| `DigitalOutSet(const DigitalOut* device, uint8_t isOn)` | 按 `isActiveHigh` 极性设置输出开关状态（`isOn` 非零为开启，`0` 为关闭）。 |
-| `DigitalOutReverse(const DigitalOut* device)` | 在临界区内翻转对应 GPIO 引脚电平。 |
-
-### 2.2 LED（指示灯）
-
-文件：`Source/Device/LED.h` / `Source/Device/LED.c`
-
-`LED` 为 `DigitalOut` 的语义别名（`typedef DigitalOut LED`），使用 `LEDState`（`ledOff` / `ledOn`）提升调用可读性。
-
-| 接口 | 说明 |
-| --- | --- |
-| `LEDInit(const LED* led)` | 初始化 LED 并默认熄灭。 |
-| `LEDSet(const LED* led, LEDState state)` | 设置 LED 亮灭状态（`ledOn` 点亮，`ledOff` 熄灭）。 |
-| `LEDReverse(const LED* led)` | 翻转 LED 当前亮灭状态。 |
-
-### 2.3 Key（带消抖与事件锁存的按键）
-
-文件：`Source/Device/Key.h` / `Source/Device/Key.c`
-
-支持最多 8 路按键实例注册（`KEY_MAX_COUNT = 8`），自动向调度器注册 10ms 扫描任务，内置 20ms 软件消抖，并提供电平状态查询与一次性按下/释放边沿事件消费接口。
-
-| 接口 | 说明 |
-| --- | --- |
-| `KeyInit(Key* key)` | 重置按键状态、将实例加入扫描表并向调度器注册 10ms 周期的 `KeyScanTask()`；成功返回 `1`。 |
-| `KeyScanTask()` | 按键周期扫描任务：遍历已注册按键执行电平采样、20ms 消抖及按下/释放事件置位。 |
-| `KeyIsPressed(const Key* key)` | 查询按键当前消抖后的稳定状态（`1` 按下，`0` 松开）。 |
-| `KeyTakePressed(Key* key)` | 读取并清除“按下”边沿事件标志（消费型接口，每次按下仅返回一次 `1`）。 |
-| `KeyTakeReleased(Key* key)` | 读取并清除“释放”边沿事件标志（消费型接口，每次松开仅返回一次 `1`）。 |
-
-### 2.4 Motor（直流电机驱动）
-
-文件：`Source/Device/Motor.h` / `Source/Device/Motor.c`
-
-适配 TB6612 等“1 路 PWM + 2 路方向引脚（`IN1`/`IN2`）”H 桥驱动芯片，支持方向反转配置（`isDirInverted`）、浮点百分比占空比控制以及制动/滑行模式；切换方向前自动清零 PWM 防止直通或冲击。
-
-| 接口 | 说明 |
-| --- | --- |
-| `MotorInit(const Motor* motor)` | 校验参数、初始化关联 `PWM` 并将方向脚置为制动状态（`IN1=1, IN2=1`）；成功返回 `1`。 |
-| `MotorStart(const Motor* motor)` | 将方向脚置为安全制动状态并启动 `PWM` 输出（已启动则幂等返回 `1`）。 |
-| `MotorDisable(const Motor* motor)` | 先执行制动（清零 PWM + 短接刹车）再停止 `PWM` 输出；成功返回 `1`。 |
-| `MotorSetDuty(const Motor* motor, float duty)` | 设置电机占空比，范围 `[-100.0f, 100.0f]`（超界自动限幅，`NaN/Inf` 返回 `0`）；`0` 时自动制动，正负号结合 `isDirInverted` 决定正反转。 |
-| `MotorStop(const Motor* motor)` | 停止电机（当前等价于 `MotorBrake()`）。 |
-| `MotorBrake(const Motor* motor)` | 电气制动（清零 PWM，`IN1=1, IN2=1`）。 |
-| `MotorCoast(const Motor* motor)` | 自由滑行（`IN1=0, IN2=0`，PWM 拉满以保持芯片使能态）；需在电机已启动状态下调用。 |
-
-### 2.5 Encoder（正交编码器测速）
-
-文件：`Source/Device/Encoder.h` / `Source/Device/Encoder.c`
-
-基于 STM32 16 位定时器正交编码器模式（要求 `ARR == 65535`），支持 16 位计数器回绕差分计算、方向反转（`isDirInverted`）及 RPM 转速换算。
-
-| 接口 | 说明 |
-| --- | --- |
-| `EncoderInit(Encoder* encoder)` | 校验定时器句柄、`ARR == 65535` 与有效 `countsPerRev`，清零计数器与内部测速状态；成功返回 `1`。 |
-| `EncoderStart(Encoder* encoder)` | 清零计数与状态并启动 HAL 编码器模式（`TIM_CHANNEL_ALL`）；已启动则幂等返回 `1`。 |
-| `EncoderStop(Encoder* encoder)` | 停止 HAL 编码器模式并清除增量和速度有效标志；成功返回 `1`。 |
-| `EncoderUpdate(Encoder* encoder, uint32_t sampleMs)` | 按采样周期 `sampleMs`（ms）计算本次脉冲增量 `countDelta` 与转速 `speedRPM`（自动处理 16 位回绕，遇到歧义半周期 `32768` 时判无效并返回 `0`）。 |
-| `EncoderGetCounter(const Encoder* encoder)` | 读取当前硬件计数器并转为有符号 16 位值（已应用 `isDirInverted`）。 |
-| `EncoderGetDelta(const Encoder* encoder)` | 获取最近一次 `EncoderUpdate()` 计算得到的有符号脉冲增量。 |
-| `EncoderGetSpeedRPM(const Encoder* encoder)` | 获取最近一次有效更新的转速（RPM）；速度无效时返回 `0.0f`。 |
-
-### 2.6 OLED & OLEDFont（0.96 寸 SSD1306 显示屏与字库）
-
-文件：`Source/Device/OLED.h` / `Source/Device/OLED.c`、`Source/Device/OLEDFont.h` / `Source/Device/OLEDFont.c`
-
-驱动 128×64 分辨率 I2C OLED，内部维护 8 页×128 字节 GRAM 显存与脏页掩码（`dirtyMask`），使用 6×8 ASCII 点阵字库（`oledFont6x8[95][6]`，支持 8 行×21 列，行列从 1 开始编号）。通过调度器 10ms 分片刷新（常规每次最多刷 2 页）避免阻塞主循环，并内置全屏左右滑动动画合成支持。
-
-| 接口 | 说明 |
-| --- | --- |
-| `OLEDInit(const OLED* oled)` | 初始化 I2C 总线、发送 SSD1306 初始化序列、清屏点亮，并向调度器注册 10ms 的 `OLEDRefreshTask()`；成功返回 `1`。 |
-| `OLEDRefreshTask()` | 周期刷屏任务：按 `dirtyMask` 增量刷新脏页（非全刷模式每次最多刷 2 页，降低单次 I2C 耗时）。 |
-| `OLEDProbe(const OLED* oled)` | 探测 OLED 在 I2C 总线上是否应答。 |
-| `OLEDClear(const OLED* oled)` | 清空整个 GRAM 显存并标记全部 8 页待刷新。 |
-| `OLEDGetCenterColumn(const char* string)` | 计算指定字符串在 21 列宽屏幕上的居中起始列号（`1 ~ 21`）。 |
-| `OLEDShowChar(const OLED* oled, uint8_t line, uint8_t column, char ch)` | 在指定行列绘制普通 ASCII 字符（不可见字符替换为 `'?'`）。 |
-| `OLEDShowCharEx(const OLED* oled, uint8_t line, uint8_t column, char ch, uint8_t isInverted)` | 在指定行列绘制字符，支持反白显示（`isInverted != 0`）。 |
-| `OLEDShowString(const OLED* oled, uint8_t line, uint8_t column, const char* string)` | 从指定行列开始绘制字符串（超出右边界自动截断）。 |
-| `OLEDShowLine(const OLED* oled, uint8_t line, uint8_t column, const char* string, uint8_t isInverted)` | 清空整行（或按反白填充背景）并在指定列绘制字符串，适合列表项与标题行渲染。 |
-| `OLEDShowPopup(const OLED* oled, const char* line1, const char* line2)` | 在屏幕中部绘制带边框的双行提示弹窗。 |
-| `OLEDInvertRows(const OLED* oled, uint8_t y, uint8_t height)` | 将指定像素纵坐标范围 `[y, y + height)` 内的整行显存按位取反（用于高亮光标/选中条）。 |
-| `OLEDShowNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t number, uint8_t length)` | 定长显示无符号十进制整数（高位补零）。 |
-| `OLEDShowSignedNum(const OLED* oled, uint8_t line, uint8_t column, int32_t number, uint8_t length)` | 带正负号定长显示有符号十进制整数。 |
-| `OLEDShowHexNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t number, uint8_t length)` | 定长显示无符号十六进制整数（大写 `0-9A-F`）。 |
-| `OLEDShowBinNum(const OLED* oled, uint8_t line, uint8_t column, uint32_t number, uint8_t length)` | 定长显示无符号二进制整数。 |
-| `OLEDSlideCaptureSource(const OLED* oled)` | 将当前 GRAM 快照保存为滑动动画的“源画面”。 |
-| `OLEDSlideCaptureTarget(const OLED* oled)` | 将当前 GRAM 快照保存为滑动动画的“目标画面”。 |
-| `OLEDSlideCompose(const OLED* oled, uint8_t offset, uint8_t isRight)` | 按像素偏移 `offset` 与方向 `isRight` 将源/目标画面拼接写入 GRAM，并触发整屏刷新以完成滑动过渡帧。 |
-
-### 2.7 MPU6050（六轴惯性传感器）
-
-文件：`Source/Device/MPU6050.h` / `Source/Device/MPU6050.c`
-
-通过 `I2CBus` 驱动 MPU6050（支持地址 `0x68` / `0x69`）。初始化时执行软复位并逐寄存器回读校验，配置为：时钟源 PLL X 轴、`DLPF = 3`（44Hz/42Hz）、采样分频 `4`（200Hz 采样率）、陀螺仪量程 `±1000 °/s`、加速度计量程 `±4 g`，并开启数据就绪中断状态位。
-
-| 接口 | 说明 |
-| --- | --- |
-| `MPU6050Init(MPU6050* mpu)` | 校验参数与 `WHO_AM_I`（`0x68`）、软复位芯片、写入全部配置寄存器并逐项回读验证；成功返回 `1`。 |
-| `MPU6050GetID(const MPU6050* mpu, uint8_t* id)` | 读取设备 `WHO_AM_I`（`0x75`）寄存器值到 `*id`；成功返回 `1`。 |
-| `MPU6050CheckReady(const MPU6050* mpu, uint8_t* isReady)` | 查询中断状态寄存器（`0x3A`）的 `DATA_RDY` 位，判断是否有新采样数据就绪；通信成功返回 `1`。 |
-| `MPU6050ReadRaw(const MPU6050* mpu, MPU6050Raw* data)` | 一次性突发读取 14 字节原始数据，解码三轴加速度、温度与三轴角速度的 16 位有符号原始值；成功返回 `1`。 |
-| `MPU6050ReadData(const MPU6050* mpu, MPU6050Data* data)` | 读取并换算为标准物理单位：加速度（`m/s²`）、温度（`℃`）、角速度（`rad/s`）；成功返回 `1`。 |
-
----
-
-## 3. Board（板级支持层）
-
-位置：`Source/Board/`
-
-将 `System` 与 `Device` 层的抽象驱动绑定到当前 STM32F407 硬件平台的实际外设句柄和 GPIO 引脚，统一管理板级对象实例化、上电初始化顺序以及 HAL 中断弱回调路由。
-
-### 3.1 Board（板级对象与初始化）
-
-文件：`Source/Board/Board.h` / `Source/Board/Board.c`
-
-#### 对外暴露的板级硬件对象
-
-| 对象 | 类型 | 硬件绑定与配置 |
+| Slot | Copy A (original location) | Copy B |
 | --- | --- | --- |
-| `debugSerial` | `Serial` | 调试串口实例（已声明并接入中断路由，待绑定具体 UART 句柄并初始化）。 |
-| `mpu6050` | `MPU6050` | 硬件 `I2C2`（`hi2c2`，超时 `3ms`），7 位地址 `0x68`。 |
-| `oled` | `OLED` | 软件 I2C（`OLED_SCL`/`OLED_SDA`，`delayUs = 1`），7 位地址 `0x3C`。 |
-| `motorLeft` | `Motor` | `TIM8_CH3` PWM + `MOTOR_A_IN1` / `MOTOR_A_IN2`（`isDirInverted = 0`）。 |
-| `motorRight` | `Motor` | `TIM4_CH3` PWM + `MOTOR_B_IN1` / `MOTOR_B_IN2`（`isDirInverted = 0`）。 |
-| `encoderLeft` | `Encoder` | `TIM3` 编码器模式，`countsPerRev = 13 × 4 × 20.409`（`isDirInverted = 0`）。 |
-| `encoderRight` | `Encoder` | `TIM1` 编码器模式，`countsPerRev = 13 × 4 × 20.409`（`isDirInverted = 0`）。 |
-| `led1` / `led2` | `const LED` | `CAR_LED1` / `CAR_LED2`，低电平点亮（`isActiveHigh = 0`）。 |
-| `key1` ~ `key4` | `Key` | `KEY1` ~ `KEY4`，低电平有效（`isActiveHigh = 0`）。 |
+| `flashSlotParams` | Sector 10: `0x080C0000` | Sector 8: `0x08080000` |
+| `flashSlotPath` | Sector 11: `0x080E0000` | Sector 9: `0x080A0000` |
 
-#### 对外暴露接口
+The Keil application region is limited to **512 KB**, starting at `0x08000000`, to exclude these storage sectors.
 
-| 接口 | 说明 |
+Writes erase and program the inactive copy while retaining the current valid record. A CRC covers record metadata and payload; readback is checked before the commit word is programmed last. Reads select the newer complete, CRC-valid record before matching the requested payload version. A damaged or incomplete newer copy can therefore fall back to the other valid copy. An initial save with no prior valid record has no previous data to recover.
+
+Legacy single-copy records remain readable at copy A. The first upgrade writes copy B. Storage-envelope format and application payload version are separate: parameter/path interpretation and migration belong to Persister and LogicReplay.
+
+| Interface | Description |
 | --- | --- |
-| `BoardInit()` | 按依赖顺序完成板级统一初始化：先初始化 `Timer`、`Delay`、`Scheduler`，再初始化 `LED`、`Key`、`OLED`、`Motor`、`Encoder`（并启动编码器）与 `MPU6050`；任一关键器件（电机、编码器、MPU6050）初始化失败时进入 `Error_Handler()`。 |
-| `BoardProcess()` | 板级前台轮询入口（预留给串口保活 `SerialPoll()` 等板级周期维护逻辑）。 |
+| `FlashWrite(FlashSlot slot, uint16_t version, const void* data, uint32_t length)` | Synchronously write, verify, and commit a nonempty payload to the alternate copy. Return success only after validating the committed record. |
+| `FlashRead(FlashSlot slot, uint16_t version, void* data, uint32_t maxLength, uint32_t* outLength)` | Copy the latest valid payload if its version matches and the destination is large enough. `outLength` is optional. Empty, invalid, incompatible, or oversized records return `0`. |
+| `FlashErase(FlashSlot slot)` | Logically clear a slot by committing a newer empty record. Old data may remain physically present, but is hidden by the valid clear record. |
+| `FlashValid(FlashSlot slot, uint16_t version)` | Check whether the latest valid record is nonempty and matches the requested version. |
+| `FlashGetStatus(FlashSlot slot)` | Return `flashEmpty`, `flashReady`, or `flashInvalid` using the same current/legacy record selection. |
 
-### 3.2 BoardIRQ（HAL 中断回调路由）
-
-文件：`Source/Board/BoardIRQ.c`
-
-保持 CubeMX 生成的 `stm32f4xx_it.c` 原样，将所有用户层的 HAL 弱回调集中在此文件路由到对应驱动实例。
-
-| 回调接口 | 说明 |
+| Status | Meaning |
 | --- | --- |
-| `HAL_UART_RxCpltCallback(UART_HandleTypeDef* handle)` | 若为 `debugSerial` 对应句柄，转发至 `SerialOnRx(&debugSerial)`。 |
-| `HAL_UART_TxCpltCallback(UART_HandleTypeDef* handle)` | 若为 `debugSerial` 对应句柄，转发至 `SerialOnTx(&debugSerial)`。 |
-| `HAL_UART_ErrorCallback(UART_HandleTypeDef* handle)` | 若为 `debugSerial` 对应句柄，转发至 `SerialOnError(&debugSerial)`。 |
+| `flashEmpty` | The selected record is a committed clear marker, or both sectors are completely erased. |
+| `flashReady` | A valid nonempty record exists. The caller must still validate its payload version, layout, and values. |
+| `flashInvalid` | No valid record exists and at least one sector contains non-erased content; also returned for an invalid slot argument. |
 
----
+Status queries do not erase or overwrite data. A usable fallback is reported as ready, and a valid clear marker is reported as empty. Persister and LogicReplay use the status after load failure to distinguish absent data from unusable storage and report errors through Reporter.
 
-## 4. Algorithm（算法层）
+Erase/program operations are blocking. Callers are responsible for applying the appropriate stopped-state and busy checks. The Flash module does not manage vehicle modes, automatically save defaults, or physically destroy both historical copies when clearing a slot.
 
-位置：`Source/Algorithm/`
+</details>
 
-硬件无关的纯数学与控制算法模块，包含 PID 控制器、一阶互补滤波器与六轴姿态解算。所有浮点输入与中间量均带有 `isfinite()` 异常防护，避免 `NaN/Inf` 污染控制环路。
+<details>
+<summary><strong>4. Control (Shared Vehicle Control)</strong></summary>
 
-### 4.1 PID（带抗积分饱和的 PID 控制器）
+Location: `Source/Control/`
 
-文件：`Source/Algorithm/PID.h` / `Source/Algorithm/PID.c`
+Connects estimates and reusable algorithms to vehicle control. Car owns the selected mode and common operation checks; Estimator publishes sensor-derived state; Balance produces motor output; Anchor and Steering provide reusable controllers. Menu navigation is not the source of the active control mode.
 
-采用对称限幅（`±outputLimit`、`±integralLimit`）与微分先行（直接使用外部测得的反馈变化率 `feedbackRate`，如陀螺仪角速度，计算 $D = -K_d \cdot \text{feedbackRate}$），内置输出饱和时的抗积分饱和（anti-windup）钳位以及积分使能开关。
+### 4.1 Car (Mode Selection and Common Operations)
 
-| 接口 | 说明 |
+Files: `Source/Control/Car.h` / `Source/Control/Car.c`
+
+Owns `CarMode` independently of the displayed menu page. OLED and serial operations use this common entry point for selection, preparation, starting, stopping, recording, and calibration. Busy checks prevent conflicting modes and configuration/storage operations. Operation results distinguish success, missing mode, busy state, missing path, and failure.
+
+Initialization brings up Board, estimation, UI/console, control, all five mode modules, saved parameters, and finally Watchdog. Critical module initialization failures are reported before entering the fatal-error handler.
+
+| Interface | Description |
 | --- | --- |
-| `PIDInit(PID* pid)` | 校验参数合法性（`kp`/`ki`/`kd` 有限、`outputLimit > 0`、`integralLimit >= 0`），清零内部状态并默认开启积分；成功返回 `1`。 |
-| `PIDReset(PID* pid)` | 清零积分累积量 `integral` 与当前输出 `output`（不修改增益和限幅配置）。 |
-| `PIDSetIntegralEnabled(PID* pid, uint8_t isEnabled)` | 动态开启或冻结积分累积（`isEnabled != 0` 开启；冻结时保留当前 `integral` 值但不再累加）。 |
-| `PIDSetGains(PID* pid, float kp, float ki, float kd)` | 运行时更新 `kp`、`ki`、`kd` 增益；当 `ki == 0` 时自动清零积分项；成功返回 `1`。 |
-| `PIDSetLimits(PID* pid, float outputLimit, float integralLimit)` | 运行时更新输出限幅与积分限幅，并对当前 `integral` 和 `output` 立即重新钳位；成功返回 `1`。 |
-| `PIDUpdate(PID* pid, float error, float feedbackRate, float dt)` | 执行一次 PID 计算：按给定误差 `error`、反馈变化率 `feedbackRate` 与步长 `dt`（秒）更新 `pid->integral` 与 `pid->output`（含抗饱和与限幅）；参数或中间结果非法时保持原状态并返回 `0`。 |
+| `CarInit()` | Initialize the vehicle's shared modules and load persistent parameters. |
+| `CarGetMode()` | Return the selected mode. |
+| `CarSelectMode(CarMode mode)` | Select a mode when control/activity constraints allow it; selection does not clear an existing fault. |
+| `CarPrepare()` | Prepare a fresh selected mode on entry; Replay waits for explicit user action. |
+| `CarCanStart()` | Check whether the selected mode can accept its next start action. |
+| `CarStart()` | Dispatch start/preparation or the second route/replay start action to the selected mode. |
+| `CarStop()` | Stop all mode activities, Balance, and signaling; verify stopped output state. |
+| `CarRecordToggle()` | Start or finish recording in Replay mode. |
+| `CarCalibrate()` | Start calibration when the vehicle is not busy. |
+| `CarIsBusy()` | Check Balance state/output, all mode activity, and calibration activity. |
 
-### 4.2 (Filter)Complementary（一阶角度互补滤波）
+### 4.2 Anchor (Shared Position-Hold Controller)
 
-文件：`Source/Algorithm/FComplementary.h` / `Source/Algorithm/FComplementary.c`
+Files: `Source/Control/Anchor.h` / `Source/Control/Anchor.c`
 
-面向弧度制角度的一阶互补滤波器：先按角速度积分预测，再根据时间常数 `tau` 计算滤波系数 $\alpha = \frac{\tau}{\tau + dt}$ 融合参考角度（如加速度计倾角），全程在 $[-\pi, \pi)$ 范围内做角度回绕（wrap）避免 $\pm\pi$ 跳变，并支持通过 `useReference` 动态门控参考源。
+Each instance owns a position target and PID history; tuning and speed limit are shared. The current position loop is proportional only (Ki/Kd must be zero), updated at intervals of at least 40 ms. Its output is a target speed in m/s. It holds accumulated wheel position, without an absolute world-position reference.
 
-| 接口 | 说明 |
+| Interface | Description |
 | --- | --- |
-| `FComplementaryInit(FComplementary* filter, float tau, float initialAngle)` | 校验时间常数（`tau > 0`）与初始角（弧度），回绕后写入 `angle` 并标记已初始化；成功返回 `1`。 |
-| `FComplementaryReset(FComplementary* filter, float initialAngle)` | 在不改变 `tau` 的前提下将滤波器当前角度重置为 `initialAngle`（弧度）；成功返回 `1`。 |
-| `FComplementaryUpdate(FComplementary* filter, float referenceAngle, float angleRate, float dt, uint8_t useReference)` | 执行一次互补滤波更新：`angleRate`（rad/s）积分预测；当 `useReference != 0` 时用 `referenceAngle`（rad）修正预测角，否则纯陀螺仪积分；成功返回 `1`。 |
+| `AnchorInit(Anchor* anchor)` | Initialize an instance using shared tuning. |
+| `AnchorCapture(Anchor* anchor, float position, uint32_t now)` | Capture the target position and reset controller history/time. |
+| `AnchorUpdate(Anchor* anchor, float position, uint32_t now)` | Update target speed from position error when the position-loop period has elapsed. |
+| `AnchorGetGains(PIDGains* gains)` | Read shared Kp with zero Ki/Kd. |
+| `AnchorSetGains(float kp, float ki, float kd)` | Apply shared position Kp; reject nonzero Ki/Kd. |
+| `AnchorGetSpeedLimit()` | Read the shared hold-speed limit. |
+| `AnchorSetSpeedLimit(float limit)` | Set the shared limit within 0.05 to 0.40 m/s. |
 
-### 4.3 Attitude（六轴姿态解算）
+### 4.3 Balance (Cascaded Balance Control and Output Protection)
 
-文件：`Source/Algorithm/Attitude.h` / `Source/Algorithm/Attitude.c`
+Files: `Source/Control/Balance.h` / `Source/Control/Balance.c`
 
-基于 `(Filter)Complementary` 实现横滚角（`roll`）与俯仰角（`pitch`）解算（输出单位均为弧度）。内置功能包括：
-- 传感器坐标系重映射（`axisMap`）；
-- 上电静止自动校准（需连续 `200` 帧满足重力模长在 `g ± 10%` 内、陀螺仪零偏与抖动在阈值内，自动求取三轴 `gyroBias`）；
-- 动态加速度门控（加速度模长偏离重力 `10%` 以上时自动关闭加速度参考，仅用陀螺仪积分）；
-- 机体角速度到欧拉角速率的非线性转换、`±80°`（`1.396 rad`）俯仰奇异保护及采样超时（`> 30ms`）自动失效重建。
+Runs a 5 ms task with a 20 ms speed PI loop and pitch PD loop. The speed controller supplies target pitch around the configured mechanical midpoint; pitch control supplies common motor duty. Separate first-order filters smooth speed and pitch-rate feedback. Requested speed changes follow acceleration/deceleration limits. Steering duty is limited to the remaining output headroom before left/right mixing.
 
-| 接口 | 说明 |
+States are Stopped, Waiting, Running, and Fault. Starting waits for valid, calibrated, fresh estimates and a near-upright pose. Configuration, tilt, input age, timing, and motor failures stop output and report diagnostics. TIM6 calls a separate interrupt-side freshness guard; Watchdog provides independent reset supervision. These protections have different timing and execution dependencies.
+
+| Interface | Description |
 | --- | --- |
-| `AttitudeInit()` | 标记姿态模块已初始化并触发一次零偏校准复位（内部调用 `AttitudeCalibrate()`）。 |
-| `AttitudeCalibrate()` | 清空姿态数据、滤波器状态与陀螺仪零偏，重新进入静止 200 点零偏校准流程。 |
-| `AttitudeUpdate(const AttitudeInput* input, uint32_t now)` | 输入 SI 单位的六轴数据（加速度 `m/s²`、角速度 `rad/s`）与当前毫秒时间戳 `now`，推进零偏校准或姿态互补融合；输出有效时更新内部状态并返回 `1`，校准中/超时/超角/输入非法返回 `0`。 |
-| `AttitudeGet()` | 返回指向内部 `AttitudeData` 的只读指针，包含去偏后的六轴物理量、`roll`/`pitch`（弧度）、时间戳 `lastTick` 以及 `isCalibrated`/`isValid` 标志。 |
+| `BalanceGetFilterConfig()` | Return speed and pitch-rate low-pass time constants. |
+| `BalanceSetFilterConfig(const BalanceFilterConfig* config)` | Validate/apply time constants and reseed changed filters. |
+| `BalanceInit()` | Initialize control state, filters/PIDs, and the high-priority 5 ms task. |
+| `BalanceStart()` | Request the waiting/start sequence after configuration and state checks. |
+| `BalanceStop()` | Stop control, disable motor output, and clear normal control history. |
+| `BalanceCoast()` | Request the supported output-disabled coasting state used for manual recording. |
+| `BalanceSetSpeed(float speed)` | Set the finite bounded requested speed in m/s. |
+| `BalanceSetSteering(float duty)` | Set requested differential steering duty in percent. |
+| `BalanceUpdate(const BalanceInput* input, float dt)` | Update controller calculations from explicit input and elapsed seconds; hardware output is applied by BalanceTask. |
+| `BalanceSetGains(BalanceLoop loop, float kp, float ki, float kd)` | Set speed PI or pitch PD gains; unsupported derivative/integral terms are rejected. |
+| `BalanceTask()` | Consume Estimator data, enforce safety checks, run control, and apply motor duty. |
+| `BalanceSafetyTick()` | Run the TIM6 interrupt-side output freshness check and latch an emergency stop if overdue. |
+| `BalanceGetConfigError()` | Return a configuration-error message, or NULL when the required tuning is usable. |
+| `BalanceGet()` | Return shared controller state, commands, outputs, and timing diagnostics. |
+| `BalanceGetGains(BalanceLoop loop, PIDGains* gains)` | Read the requested loop's gains. |
+| `BalanceGetMidPitchDeg(float* degrees)` | Read the mechanical midpoint in degrees. |
+| `BalanceSetMidPitchDeg(float degrees)` | Set a finite mechanical midpoint within the supported range. |
 
----
+### 4.4 Estimator (Sensor Acquisition and Shared Estimates)
 
-## 5. Menu（菜单交互层）
+Files: `Source/Control/Estimator.h` / `Source/Control/Estimator.c`
 
-位置：`Source/Menu/`
+Runs at Estimator priority every 5 ms, consuming asynchronous IMU samples and sampling wheel odometry every 20 ms. It publishes an `EstimatorData` copy containing attitude, odometry, sample time, and fault state. IMU transaction timeout is 15 ms; failed reads are reset, with repeated failures stopping acquisition until recovery.
 
-基于板载 OLED 与 4 路按键构建的分层菜单框架，内部进一步拆分为 **动画内核（`MenuAnim`）→ 视图组件（`MenuView`）→ 页面逻辑（`MenuPage`）→ 核心调度（`MenuCore`）** 四个子模块，支持 200ms 整屏左右滑动切页、100ms 列表光标缓动高亮与 500ms 闪烁提示。
+Default wheel diameters are 0.048 m and track is 0.150 m. Configurable geometry uses independent left/right scales. A scale change is allowed only while modes are inactive and rebases encoders/odometry. Module readiness is separate from valid calibrated sensor data.
 
-### 5.1 MenuAnim（闪烁与缓动动画）
-
-文件：`Source/Menu/MenuAnim.h` / `Source/Menu/MenuAnim.c`
-
-纯时间驱动的动画状态机，不直接操作显示硬件；滑动动画采用二次缓出曲线（ease-out quadratic）实现平滑减速。
-
-| 接口 | 说明 |
+| Interface | Description |
 | --- | --- |
-| `MenuBlinkReset(MenuBlink* blink, uint32_t now)` | 重置闪烁计时并将可见状态置为 `1`。 |
-| `MenuBlinkUpdate(MenuBlink* blink, uint32_t now, uint32_t blinkTime)` | 按周期 `blinkTime`（ms）推进闪烁翻转（`blinkTime == 0` 时常显），返回当前是否可见（`1` / `0`）。 |
-| `MenuSlideStart(MenuSlide* slide, int16_t start, int16_t target, uint32_t now, uint32_t slideTime)` | 启动从 `start` 到 `target`、时长 `slideTime`（ms）的滑动动画（`slideTime == 0` 时立即到达目标值）。 |
-| `MenuSlideUpdate(MenuSlide* slide, uint32_t now)` | 按当前时间戳 `now` 计算二次缓出插值并更新 `slide->current`；若本帧位置发生变化返回 `1`，未变化或已结束返回 `0`。 |
+| `EstimatorInit()` | Initialize attitude/odometry and register acquisition. |
+| `EstimatorGetConfig()` | Return current wheel geometry and encoder ratios. |
+| `EstimatorSetConfig(const OdometryConfig* next)` | Validate and atomically apply a geometry configuration while idle; rebase motion if changed. |
+| `EstimatorRecover()` | Recover the MPU6050 and restart attitude calibration while Balance is stopped and output disabled. |
+| `EstimatorCheckReady()` | Return whether the Estimator module initialized; does not imply a valid current estimate. |
+| `EstimatorResetOdometry()` | Clear accumulated odometry and restart its sampling interval. |
+| `EstimatorResetYaw()` | Zero the shared relative-yaw reference. |
+| `EstimatorTask()` | Advance sensor acquisition, odometry, attitude processing, and fault reporting. |
+| `EstimatorGet()` | Return the shared estimate snapshot. |
 
-### 5.2 MenuView（OLED 视图组件与过渡渲染）
+### 4.5 Steering (Yaw and Yaw-Rate Control)
 
-文件：`Source/Menu/MenuView.h` / `Source/Menu/MenuView.c`
+Files: `Source/Control/Steering.h` / `Source/Control/Steering.c`
 
-将 128×64 OLED（8 行）划分为固定视觉布局：第 1 行主标题、第 2 行副标题、第 3~7 行列表区（最多 5 项，带反白高亮条与闪烁 `>` 指示符）、第 8 行底部四键提示栏，并封装切页快照与滑动合成。
+Supports Off, Yaw Hold, and Yaw Rate modes. Yaw hold wraps heading error and converts it into a bounded target rate; the rate controller produces differential duty. Each instance owns controller history and targets, while yaw/rate Kp values are shared. Default gains are 2.5 and 4.0; rate and duty limits are 3 rad/s and 12%.
 
-| 接口 | 说明 |
+| Interface | Description |
 | --- | --- |
-| `MenuViewInit()` | 初始化列表动画状态并复位所有闪烁计时器。 |
-| `MenuViewResume()` | 恢复视图状态（复位标题/副标题闪烁节拍并清除副标题缓存，常用于切页完成或进入新页面时）。 |
-| `MenuViewCaptureSource()` | 捕获当前 OLED 显存作为页面滑动切换的源画面。 |
-| `MenuViewCaptureTarget()` | 捕获当前 OLED 显存作为页面滑动切换的目标画面。 |
-| `MenuViewSlide(int16_t offset)` | 按有符号像素偏移 `offset` 合成并刷新滑动过渡帧（正值向左滑入、负值向右滑入）。 |
-| `MenuShowTitle(const char* title, uint32_t blinkTime, uint8_t isFullRedraw)` | 在第 1 行居中显示页面主标题，`blinkTime > 0` 时跟随主节拍闪烁。 |
-| `MenuShowSubtitle(const char* text, uint32_t blinkTime)` | 在第 2 行居中显示副标题，文本变更时自动复位闪烁，支持独立闪烁周期。 |
-| `MenuShowSign(uint8_t line, uint8_t column, uint32_t blinkTime)` | 在指定行列绘制反白选中指示符 `>`（支持随主节拍闪烁）。 |
-| `MenuShowList(const char* const* items, uint8_t count, uint8_t index, uint8_t isFullRedraw)` | 在第 3~7 行渲染最多 5 项列表，驱动 100ms 光标反白条平滑滑动，并在光标停稳后显示闪烁 `>` 指示符。 |
-| `MenuShowButtonConfig(const char* label1, const char* label2, const char* label3, const char* label4)` | 在第 8 行居中格式化显示 4 个按键的两字符功能提示（如 `1:DN 2:UP 3:OK 4:--`，空指针显示 `--`）。 |
-| `MenuShowPopup(const char* line1, const char* line2)` | 居中显示双行带边框提示弹窗。 |
+| `SteeringInit(Steering* steering)` | Initialize both controller stages and clear mode/history. |
+| `SteeringReset(Steering* steering)` | Clear targets, output, and controller histories; select Off. |
+| `SteeringSetOff(Steering* steering)` | Disable steering correction for an initialized instance. |
+| `SteeringSetYawTarget(Steering* steering, float targetYaw)` | Select heading hold and set a target in radians. |
+| `SteeringSetYawRateTarget(Steering* steering, float targetYawRate)` | Select angular-rate control and clamp the target rate. |
+| `SteeringGetSharedYawKp(float* value)` | Read the shared heading gain. |
+| `SteeringSetSharedYawKp(float value)` | Validate/apply the shared heading gain. |
+| `SteeringGetSharedRateKp(float* value)` | Read the shared rate gain. |
+| `SteeringSetSharedRateKp(float value)` | Validate/apply the shared rate gain. |
+| `SteeringUpdate(Steering* steering, const SteeringInput* input, float dt)` | Calculate steering duty from yaw/rate feedback and elapsed seconds. |
+| `SteeringWrapAngle(float angle)` | Wrap an angle to [-pi, pi). |
 
-### 5.3 MenuPage（页面定义与业务交互）
+</details>
 
-文件：`Source/Menu/MenuPage.h` / `Source/Menu/MenuPage.c`
+<details>
+<summary><strong>5. Menu (Menu Framework)</strong></summary>
 
-定义菜单各页面的内容与按键响应逻辑。当前包含主选择页（`menuPageSelection`）与 5 个模式子页（`MODE I ~ MODE V`：`Balance Hold`、`Single Loop`、`Figure Eight`、`Path Replay`、`Remote Control`）。
+Location: `Source/Menu/`
 
-| 接口 | 说明 |
+Provides navigation, page configuration, drawing, and animation. MenuCore consumes keys and dispatches page callbacks; MenuConfig maps page IDs to configurations; MenuView draws into the OLED framebuffer. Page supplies concrete content and user actions. Menu animation and display transfers remain cooperative background work.
+
+### 5.1 MenuCore (Navigation and Interaction)
+
+Files: `Source/Menu/MenuCore.h` / `Source/Menu/MenuCore.c`
+
+Runs a 20 ms background task for keys, selection/edit state, navigation history, page transitions, notices, and popups. New Reporter sequences automatically display their reason/action popup. Mode operations are forwarded by Page through Car; the current menu page is only UI state. Popup text pointers must remain valid while displayed.
+
+| Interface | Description |
 | --- | --- |
-| `MenuPageInit()` | 初始化视图层及主菜单与各模式子页的选中索引。 |
-| `MenuPageOnEnter(MenuPage page)` | 页面切换钩子：恢复视图闪烁状态，进入模式子页时将该页选项索引重置为 `0`。 |
-| `MenuPageProcess(MenuPage page, MenuKey key, uint8_t isFullRedraw)` | 根据当前页面、按键事件与重绘标志刷新页面 UI，并返回下一步应停留或跳转的目标 `MenuPage`。 |
+| `MenuInit()` | Initialize menu state, bind the display view, and register processing. |
+| `MenuTask()` | Process keys, page callbacks, navigation, animation, and Reporter notifications. |
+| `MenuGetPage()` | Return the displayed page ID. |
+| `MenuGetModePage()` | Return the mode page represented by navigation history for UI context; this does not define Car's selected mode. |
+| `MenuSwitchPage(MenuPage nextPage)` | Request a guarded page transition. |
+| `MenuRequestRedraw()` | Mark the current page for a full redraw. |
+| `MenuNotify(const char* text)` | Set a brief menu notice; NULL clears its text. |
+| `MenuPopup(const char* line1, const char* line2, uint32_t displayTime)` | Display a two-line popup for a duration; zero duration has no automatic expiry. NULL line1 closes it. |
 
-### 5.4 MenuCore（菜单核心调度与页面切换）
+### 5.2 MenuConfig (Page Registry)
 
-文件：`Source/Menu/MenuCore.h` / `Source/Menu/MenuCore.c`
+Files: `Source/Menu/MenuConfig.h` / `Source/Menu/MenuConfig.c`
 
-将按键映射为菜单语义（`key1` 下移、`key2` 上移、`key3` 确认、`key4` 返回），通过调度器以 20ms 周期驱动页面刷新与切页滑动动画，并在过渡动画期间自动丢弃误触按键。
+Defines MenuItem, MenuParameter, and MenuPageConfig. A page can supply list items, parameter read/write callbacks, status content, entry/update hooks, exit checks, and back actions. A central indexed table binds every supported MenuPage to its Page-layer configuration.
 
-| 接口 | 说明 |
+| Interface | Description |
 | --- | --- |
-| `MenuInit()` | 初始化菜单状态（默认进入 `menuPageSelection`）、初始化页面并向调度器注册 20ms 周期的 `MenuTask()`；成功返回 `1`。 |
-| `MenuTask()` | 菜单 20ms 周期任务：处理按键消费、驱动切页 200ms 滑动动画以及调用 `MenuPageProcess()` 执行常规页面刷新与跳转。 |
-| `MenuGetPage()` | 获取当前所处的页面枚举值（`MenuPage`）。 |
-| `MenuSwitchPage(MenuPage nextPage)` | 请求切换到目标页面：捕获当前画面快照、设置滑动方向（返回主选择页向右滑 `-128`，进入子页向左滑 `+128`）并触发 `MenuPageOnEnter()`。 |
-| `MenuRequestRedraw()` | 置位全量重绘标志，强制下一周期执行一次完整页面重绘。 |
+| `MenuConfigGet(MenuPage page)` | Return the configuration for a valid page ID, or NULL if unavailable. |
 
----
+### 5.3 MenuView (OLED Menu Rendering)
 
-## 6. Control（顶层控制层）
+Files: `Source/Menu/MenuView.h` / `Source/Menu/MenuView.c`
 
-位置：`Source/Control/`
+Draws titles, subtitles, list selection, parameter/status text, button hints, and popups through OLED. Captured framebuffers provide horizontal transitions. Lists support up to five visible entries; status data supplies six content lines and four key labels. View operations change the framebuffer; the Device refresh task sends it to the display.
 
-整车应用的顶层编排入口，负责衔接 `Core/Src/main.c` 与下层各子系统（`Board`、`Algorithm`、`Menu`、`Scheduler`）。
-
-### 6.1 Car（整车入口与主循环编排）
-
-文件：`Source/Control/Car.h` / `Source/Control/Car.c`
-
-由 `Core/Src/main.c` 在外设初始化完成后调用 `CarInit()`，并在 `while (1)` 主循环中持续调用 `CarProcess()`，将 CubeMX 生成代码与用户应用解耦。
-
-| 接口 | 说明 |
+| Interface | Description |
 | --- | --- |
-| `CarInit()` | 整车总初始化入口：依次执行 `BoardInit()`、`AttitudeInit()` 与 `MenuInit()`，完成硬件、姿态解算与菜单任务注册。 |
-| `CarProcess()` | 整车主循环入口：依次调用 `BoardProcess()` 与 `TaskProcess()`，驱动板级轮询与所有已注册的周期调度任务。 |
+| `MenuViewInit(const OLED* display)` | Bind the OLED and initialize view state. |
+| `MenuViewResume()` | Reset blink/subtitle state after a transition or popup. |
+| `MenuViewCaptureSource()` | Capture the current framebuffer as a transition source. |
+| `MenuViewCaptureTarget()` | Capture the current framebuffer as a transition target. |
+| `MenuViewSlide(int16_t offset)` | Compose captured source/target content using a horizontal pixel offset. |
+| `MenuShowTitle(const char* title, uint32_t blinkTime, uint8_t isFullRedraw)` | Draw a title with redraw/blink behavior. |
+| `MenuShowSubtitle(const char* text, uint32_t blinkTime)` | Draw or hide the centered subtitle according to its blink state. |
+| `MenuShowSign(uint8_t line, uint8_t column, uint32_t blinkTime)` | Draw the selection marker at a text position. |
+| `MenuShowList(const char* const* items, uint8_t count, uint8_t index, uint8_t isFullRedraw)` | Draw up to five entries with animated selection highlighting. |
+| `MenuShowButtonConfig(const char* label1, const char* label2, const char* label3, const char* label4)` | Draw the four two-character key hints. |
+| `MenuShowPopup(const char* line1, const char* line2)` | Draw the bordered two-line popup. |
+| `MenuFormatValue(char* text, const char* label, float value, uint8_t isValid)` | Format a label/value into a buffer of at least 22 bytes; invalid values show a placeholder. |
+| `MenuShowStatus(const MenuStatusData* data, uint8_t isFullRedraw)` | Draw title, six status lines, and button hints. |
+
+### 5.4 MenuAnim (Blink and Slide State)
+
+Files: `Source/Menu/MenuAnim.h` / `Source/Menu/MenuAnim.c`
+
+Small time-based animation helpers with caller-owned state. Blink updates account for elapsed periods; slides interpolate integer positions with easing. These helpers neither draw nor register tasks. Time values use milliseconds.
+
+| Interface | Description |
+| --- | --- |
+| `MenuBlinkReset(MenuBlink* blink, uint32_t now)` | Show the blinking element and reset its time baseline. |
+| `MenuBlinkUpdate(MenuBlink* blink, uint32_t now, uint32_t blinkTime)` | Advance blink phase and return current visibility; zero duration keeps it visible. |
+| `MenuSlideStart(MenuSlide* slide, int16_t start, int16_t target, uint32_t now, uint32_t slideTime)` | Start a slide between integer positions, or jump immediately when duration is zero. |
+| `MenuSlideUpdate(MenuSlide* slide, uint32_t now)` | Advance the slide and return whether its position changed. |
+
+</details>
+
+<details>
+<summary><strong>6. Algorithm (Estimation and Reusable Algorithms)</strong></summary>
+
+Location: `Source/Algorithm/`
+
+Contains numerical algorithms and their state structures. Most modules are independent of hardware; Attitude coordinates the shared attitude estimate, while Tracker accepts the Device layer's greyscale data structure. Unless stated otherwise, lengths use meters, angles use radians, angular rates use rad/s, and update intervals (`dt`) use seconds. Status-returning functions use `1` for success and `0` for failure.
+
+### 6.1 PID (Limited PID Controller)
+
+Files: `Source/Algorithm/PID.h` / `Source/Algorithm/PID.c`
+
+Computes `Kp * error + integral - Kd * feedbackRate`. The caller supplies the measured feedback rate; the module does not differentiate successive errors. Integral/output limits and saturation-aware integral adjustment constrain accumulation. Gains may be signed; physical feedback direction must be verified on the vehicle.
+
+| Interface | Description |
+| --- | --- |
+| `PIDInit(PID* pid)` | Validate gains/limits, clear history, and enable integration. |
+| `PIDReset(PID* pid)` | Clear integral and output while retaining configuration. |
+| `PIDSetIntegralEnabled(PID* pid, uint8_t isEnabled)` | Enable or freeze integral accumulation. |
+| `PIDSetGains(PID* pid, float kp, float ki, float kd)` | Apply finite gains; zero Ki also clears the integral. |
+| `PIDGetGains(const PID* pid, PIDGains* gains)` | Copy the current gain triplet. |
+| `PIDSetLimits(PID* pid, float outputLimit, float integralLimit)` | Apply output/integral limits and clamp existing state. |
+| `PIDUpdate(PID* pid, float error, float feedbackRate, float dt)` | Calculate the next output using error, feedback rate, and elapsed seconds. |
+
+### 6.2 Attitude (Calibrated Attitude Estimation)
+
+Files: `Source/Algorithm/Attitude.h` / `Source/Algorithm/Attitude.c`
+
+Maps IMU axes, learns gyro bias from 200 stable calibration samples, and estimates roll, pitch, and relative yaw. Adaptive complementary filters supply the main roll/pitch output. Acceleration magnitude determines reference confidence: the default correction weight is full within 2% of gravity and falls to zero at 10% error. Kalman pitch and six-axis Mahony estimates run alongside the main estimate for observation.
+
+Default tuning is complementary tau 0.5 s; Kalman Q-angle `1e-5`, Q-bias `1e-7`, R-angle `1e-3`; Mahony Kp 2.0 and Ki 0.05. A sample gap above 30 ms invalidates filter history. Six-axis sensing provides no absolute heading reference, so yaw drift remains possible.
+
+| Interface | Description |
+| --- | --- |
+| `AttitudeGetFilterConfig()` | Return current complementary, Kalman, Mahony, and reference-confidence settings. |
+| `AttitudeValidateFilterConfig(const AttitudeFilterConfig* config)` | Validate finite values, allowed ranges, and the full-error/max-error relationship. |
+| `AttitudeSetFilterConfig(const AttitudeFilterConfig* config)` | Apply validated filter settings; changed Kalman/Mahony gains reinitialize their comparison state when possible. |
+| `AttitudeInit()` | Initialize attitude processing and begin calibration. |
+| `AttitudeCalibrate()` | Clear estimates, filter histories, and gyro-bias learning state. |
+| `AttitudeResetYaw()` | Zero relative yaw and reset the Mahony yaw reference when initialized. |
+| `AttitudeUpdate(const AttitudeInput* input, uint32_t now)` | Process one IMU sample using its millisecond timestamp; return success when a valid main estimate is produced. |
+| `AttitudeGet()` | Return the shared attitude data and calibration/validity flags. |
+
+### 6.3 Odometry (Differential-Wheel Motion)
+
+Files: `Source/Algorithm/Odometry.h` / `Source/Algorithm/Odometry.c`
+
+Converts left/right encoder increments into wheel speeds, mean speed, signed interval travel, accumulated forward/backward position, and differential-wheel yaw change/rate. Configure each wheel diameter and counts per revolution independently, plus wheel track. `data.distance` is the current interval's signed displacement; `data.position` is its running sum. This module does not filter speed or estimate absolute X/Y.
+
+| Interface | Description |
+| --- | --- |
+| `OdometryInit(Odometry* odometry, const OdometryConfig* config)` | Validate geometry, calculate distance per count, and clear output data. |
+| `OdometryReset(Odometry* odometry)` | Clear accumulated motion and output validity while retaining geometry. |
+| `OdometryUpdate(Odometry* odometry, int32_t leftDelta, int32_t rightDelta, float dt)` | Convert signed wheel deltas and elapsed seconds into one motion update. |
+
+### 6.4 Navigator (Local Planar Dead Reckoning)
+
+Files: `Source/Algorithm/Navigator.h` / `Source/Algorithm/Navigator.c`
+
+Builds a local X/Y pose from signed accumulated odometry position and continuous world yaw. Reset defines the local origin and heading; updates integrate travel using the midpoint heading. `pose.distance` accumulates absolute travel. External landmark corrections can blend X/Y toward known coordinates. This is dead reckoning and cannot identify the vehicle's physical starting location.
+
+| Interface | Description |
+| --- | --- |
+| `NavigatorReset(Navigator* nav, float odoPosition, float worldYaw)` | Set the local origin and capture odometry/world-yaw baselines. |
+| `NavigatorUpdate(Navigator* nav, float odoPosition, float worldYaw)` | Integrate the next position/yaw sample into the local pose. |
+| `NavigatorCorrect(Navigator* nav, float refX, float refY, float alpha)` | Blend local X/Y toward a supplied reference with alpha in (0, 1]. |
+| `NavigatorDistanceTo(const Navigator* nav, float targetX, float targetY)` | Return planar distance to a local target; invalid inputs return zero, so check pose validity. |
+| `NavigatorHeadingTo(const Navigator* nav, float targetX, float targetY)` | Return world heading toward a local target, including the captured yaw baseline. |
+
+### 6.5 Recorder (Path Sampling and Following)
+
+Files: `Source/Algorithm/Recorder.h` / `Source/Algorithm/Recorder.c`
+
+Stores up to 512 local path points, with a warning threshold at 90% capacity. The default spatial sampling step is 0.03 m. Points contain X/Y, heading, and cumulative path distance; equal-distance consecutive points represent a turn at the same location. Stationary pauses do not consume regularly timed samples.
+
+Following uses a forward cursor, a bounded nearest-point search, and a lookahead target, stopping the search before a recorded turn. Output includes remaining distance, nearest-point error, upcoming-stop distance, and turn/goal flags. LogicReplay supplies legality checks, motion control, capacity handling, and Flash persistence; the Recorder does not reproduce the original pushing speed or pause duration.
+
+| Interface | Description |
+| --- | --- |
+| `RecorderInit(Recorder* recorder, float stepDistance)` | Initialize the point buffer with the requested step distance; zero selects the default. |
+| `RecorderClear(Recorder* recorder)` | Clear points, capacity state, turn state, and follow cursor. |
+| `RecorderAppend(Recorder* recorder, const NavigatorPose* pose, uint8_t isStopped)` | Append a spatial sample or supported stopped-turn sample when needed. |
+| `RecorderFinish(Recorder* recorder, const NavigatorPose* pose, uint8_t isStopped)` | Finish recording and retain the final position/heading when required. |
+| `RecorderResetFollow(Recorder* recorder)` | Rewind the follow cursor without deleting recorded points. |
+| `RecorderFollow(Recorder* recorder, const NavigatorPose* pose, float lookahead, float goalRadius, RecorderOutput* out)` | Calculate a lookahead/turn target and progress information for a valid local pose. |
+
+### 6.6 Tracker (Greyscale Line Position and Correction)
+
+Files: `Source/Algorithm/Tracker.h` / `Source/Algorithm/Tracker.c`
+
+Calculates normalized line position, confidence, active-channel count, and line-lost state from eight greyscale channels. Uses analog contrast/threshold processing with optional digital fallback, then a three-point median for position. Each instance owns detection/filter history; line correction Kp/Kd are shared. Default shared correction gains are 2.2 and 0.15.
+
+| Interface | Description |
+| --- | --- |
+| `TrackerInit(Tracker* track, const TrackerConfig* config)` | Initialize detection configuration and history. |
+| `TrackerReset(Tracker* track)` | Clear detection and median-filter history. |
+| `TrackerUpdate(Tracker* track, const GreyscaleData* input)` | Process one greyscale frame into line-position/detection data. |
+| `TrackerGetCorrectionGain(TrackerCorrectionGain id, float* value)` | Read a shared line-correction gain. |
+| `TrackerSetCorrectionGain(TrackerCorrectionGain id, float value)` | Validate and apply a shared line-correction gain. |
+| `TrackerUpdateCorrection(Tracker* tracker, const GreyscaleData* grey, uint32_t* lastLineTickMs)` | Update tracking and calculate line correction, updating the last-detected-line timestamp. |
+
+### 6.7 (Filter)Complementary (Adaptive Complementary Angle Filter)
+
+Files: `Source/Algorithm/FComplementary.h` / `Source/Algorithm/FComplementary.c`
+
+Integrates an angular rate, then applies a wrapped reference-angle correction weighted by `referenceWeight` in `[0, 1]`. The reference correction factor is `referenceWeight * dt / (tau + dt)`. A zero weight selects prediction only. The caller computes confidence; Attitude derives it from acceleration magnitude. Output is stored in `angle`.
+
+| Interface | Description |
+| --- | --- |
+| `FComplementaryInit(FComplementary* filter, float tau, float initialAngle)` | Validate tau and seed the wrapped angle. |
+| `FComplementaryReset(FComplementary* filter, float initialAngle)` | Replace the angle of an initialized filter. |
+| `FComplementaryUpdate(FComplementary* filter, float referenceAngle, float angleRate, float dt, float referenceWeight)` | Predict and correct one angle sample using radians, rad/s, seconds, and caller-supplied reference confidence. |
+
+### 6.8 (Filter)Kalman (Angle and Gyro-Bias Kalman Filter)
+
+Files: `Source/Algorithm/FKalman.h` / `Source/Algorithm/FKalman.c`
+
+A two-state filter estimating angle and residual gyro-rate bias with a 2 x 2 covariance matrix. Configure `qAngle`, `qBias`, and `rAngle` before initialization. Their units are rad²/s, (rad/s)²/s, and rad² respectively. Output is `angle`; the main attitude path currently uses complementary filtering.
+
+| Interface | Description |
+| --- | --- |
+| `FKalmanInit(FKalman* filter, float initialAngle)` | Initialize angle, zero bias, and covariance using the configured noise values. |
+| `FKalmanReset(FKalman* filter, float initialAngle)` | Reinitialize the filter at the supplied angle. |
+| `FKalmanUpdate(FKalman* filter, float referenceAngle, float angleRate, float dt, uint8_t useReference)` | Predict from gyro rate and optionally correct from a reference angle. A failed update preserves the previous state. |
+
+### 6.9 (Filter)LowPass (First-Order Low-Pass Filter)
+
+Files: `Source/Algorithm/FLowPass.h` / `Source/Algorithm/FLowPass.c`
+
+Smooths a scalar with `alpha = dt / (tau + dt)` and `value += alpha * (input - value)`. Tau uses seconds; output keeps the input's unit. Balance uses separate instances for wheel speed and the pitch-rate signal used by the pitch D term. This filter smooths one measurement; it does not fuse an angle with an angular rate.
+
+| Interface | Description |
+| --- | --- |
+| `FLowPassInit(FLowPass* filter, float tau, float initialValue)` | Set a positive time constant and initial value. |
+| `FLowPassReset(FLowPass* filter, float initialValue)` | Seed the value of an initialized filter. |
+| `FLowPassUpdate(FLowPass* filter, float input, float dt)` | Smooth one scalar sample and store the result in value. |
+
+### 6.10 (Filter)Mahony (Six-Axis Quaternion Attitude Filter)
+
+Files: `Source/Algorithm/FMahony.h` / `Source/Algorithm/FMahony.c`
+
+Integrates body-axis gyro rates into a normalized body-to-world quaternion and corrects gravity-direction error with proportional/integral feedback. Configure Kp and Ki before initialization. Outputs are quaternion `[w, x, y, z]` and Euler angles in radians. Acceleration must use a consistent unit with +Z at rest in the level pose. Reference confidence scales gravity feedback; without a magnetometer, yaw has no absolute reference.
+
+| Interface | Description |
+| --- | --- |
+| `FMahonyInit(FMahony* filter, float roll, float pitch, float yaw)` | Seed orientation from roll, pitch, and yaw and clear integral correction. |
+| `FMahonyReset(FMahony* filter, float roll, float pitch, float yaw)` | Reinitialize orientation and correction history. |
+| `FMahonyUpdate(FMahony* filter, const FMahonyInput* input, float dt, float referenceWeight)` | Update orientation using gyro, acceleration, elapsed seconds, and reference weight. Failure preserves the previous state. |
+
+### 6.11 (Filter)Median (Three-Sample Median Filter)
+
+Files: `Source/Algorithm/FMedian.h` / `Source/Algorithm/FMedian.c`
+
+Maintains a fixed three-sample scalar window and returns its middle value in `value`. Initialization fills the entire window with the initial value. Tracker uses it to suppress isolated line-position spikes.
+
+| Interface | Description |
+| --- | --- |
+| `FMedianInit(FMedian* filter, float initialValue)` | Initialize and seed all three samples. |
+| `FMedianReset(FMedian* filter, float initialValue)` | Reseed an initialized window. |
+| `FMedianUpdate(FMedian* filter, float input)` | Insert one sample and calculate the three-point median. |
+
+</details>
+
+<details>
+<summary><strong>7. Logic (Five Operating Modes)</strong></summary>
+
+Location: `Source/Logic/`
+
+Implements the five task state machines using shared Control modules. Each mode owns its task progress and relevant navigation/tracking history. Car coordinates user operations. Track dimensions are shared; detection margins, task time limits, and transition rules stay with the mode that uses them.
+
+### 7.1 TrackCalculator (Shared Course Geometry)
+
+File: `Source/Logic/TrackCalculator.h`
+
+Header-only course dimensions and derived expressions. Defines 1.00 m straights, 0.40 m semicircle radius, 0.80 m width, pi-radian arcs, and derived arc/diagonal lengths. It supplies shared geometric constants rather than estimating track dimensions from live greyscale data. Detection margins and control limits remain in LogicLoop1/LogicLoop2. There are no public functions.
+
+### 7.2 Motion (Shared Mode Helpers)
+
+File: `Source/Logic/Motion.h`
+
+Header-only helpers shared by task state machines. These combine simple speed/settling calculations and common Control calls; they have no independent task or global mode state. Units are explicit in parameter names: meters, m/s, milliseconds, and duty percent.
+
+| Interface | Description |
+| --- | --- |
+| `MotionApproachSpeed(float speed, float remaining, float margin, float approachSpeed)` | Interpolate toward approach speed inside the remaining-distance braking margin. |
+| `MotionIsSettled(MotionSettle* settle, float speedMps, float limitMps, uint32_t nowMs, uint32_t durationMs)` | Require speed to stay below the supplied threshold for the requested duration. |
+| `MotionCapturePosition(Anchor* anchor, float positionM, uint32_t nowMs, uint8_t* isPositionSet)` | Capture an Anchor target and mark position hold as established. |
+| `MotionStopOnFault(TaskFunction task)` | Stop Balance unless already faulted, stop signaling, and unregister the supplied task. |
+| `MotionCommand(float speedMps, float dutyPercent, float* targetSpeed, float* steeringDuty)` | Set Balance speed/steering and publish accepted command values. |
+| `MotionHold(Anchor* anchor, float positionM, uint32_t nowMs, float* targetSpeed, float* steeringDuty)` | Update Anchor and submit its speed output with zero steering. |
+
+### 7.3 LogicHold (Mode I: Balance and Position Hold)
+
+Files: `Source/Logic/LogicHold.h` / `Source/Logic/LogicHold.c`
+
+Runs every 5 ms when active. After Balance reaches Running, captures accumulated wheel position and uses Anchor to request return speed, with zero steering command. It compensates forward/backward displacement along the vehicle's heading; it cannot recover an arbitrary world X/Y location after the vehicle is rotated.
+
+| Interface | Description |
+| --- | --- |
+| `LogicHoldInit()` | Initialize hold state and its Anchor instance. |
+| `LogicHoldStart()` | Begin a reporting round, start Balance, and register hold processing. |
+| `LogicHoldStop()` | End hold activity and stop its control task/output. |
+| `LogicHoldTask()` | Capture the hold target and update position-to-speed control. |
+| `LogicHoldGetState()` | Return the current Balance state. |
+| `LogicHoldGet()` | Return hold activity, target position, and target speed. |
+| `LogicHoldSetGains(float kp, float ki, float kd)` | Apply shared position-loop tuning through Anchor. |
+| `LogicHoldGetGains(PIDGains* gains)` | Read shared position-loop tuning. |
+| `LogicHoldGetSpeedLimit()` | Read the shared hold-speed limit. |
+| `LogicHoldSetSpeedLimit(float limit)` | Set the shared hold-speed limit. |
+
+### 7.4 LogicLoop1 (Mode II: Single Track Loop)
+
+Files: `Source/Logic/LogicLoop1.h` / `Source/Logic/LogicLoop1.c`
+
+Runs a 10 ms state machine through A -> B -> C -> D -> A. Preparation establishes balancing/position hold; a subsequent start begins the route. Straights use heading control, arcs use rate/line correction, and waypoint signaling accompanies confirmed segment transitions. Distance, yaw, line detections, and data freshness constrain transitions.
+
+The task has a 30 s limit. It slows near the final approach and confirms settling/goal error before reporting successful completion and holding position. Timeout handling requests stopping and preserves the timeout cause; it does not guarantee a successful finish. Default straight/arc speeds are 0.28/0.20 m/s.
+
+| Interface | Description |
+| --- | --- |
+| `LogicLoop1GetTuning(LogicLoop1Tuning id, float* value)` | Read the requested shared steering/line-correction tuning value. |
+| `LogicLoop1SetTuning(LogicLoop1Tuning id, float value)` | Apply the requested shared steering/line-correction tuning value. |
+| `LogicLoop1GetRoute()` | Return straight speed, arc speed, and brake margin. |
+| `LogicLoop1SetRoute(const LogicLoop1Route* route)` | Validate/apply route settings. |
+| `LogicLoop1Init()` | Initialize state, tracking, steering, and hold controllers. |
+| `LogicLoop1Arm()` | Prepare the mode to balance and wait at the starting point. |
+| `LogicLoop1Start()` | Prepare if needed, or begin the route from an allowed ready state. |
+| `LogicLoop1GetGains(PIDGains* gains)` | Read shared position-hold gains. |
+| `LogicLoop1SetGains(float kp, float ki, float kd)` | Set shared position-hold gains. |
+| `LogicLoop1Stop()` | End mode activity and stop motion/signaling. |
+| `LogicLoop1Task()` | Advance route transitions, stopping, goal checks, holding, and fault handling. |
+| `LogicLoop1GetState()` | Return the current task state. |
+| `LogicLoop1Get()` | Return route progress, sensor/goal status, and task error. |
+
+### 7.5 LogicLoop2 (Mode III: Figure Eight)
+
+Files: `Source/Logic/LogicLoop2.h` / `Source/Logic/LogicLoop2.c`
+
+Runs a 10 ms state machine through A -> C -> B -> D -> A, with heading-alignment phases, diagonal navigation, arc tracking, waypoint cues, and lap counting. The default is four laps; configuration supports one to four. Navigator combines wheel travel and relative yaw, with bounded corrections at recognized course references. Final stopping includes settling and goal checks, followed by position hold.
+
+| Interface | Description |
+| --- | --- |
+| `LogicLoop2Init()` | Initialize route state and its navigation/control helpers. |
+| `LogicLoop2Arm()` | Prepare balancing and wait for route start. |
+| `LogicLoop2Start()` | Prepare if needed, or begin alignment and the configured laps. |
+| `LogicLoop2Stop()` | End mode activity and stop motion/signaling. |
+| `LogicLoop2Task()` | Advance alignment, diagonal/arc segments, lap counting, and final holding/fault handling. |
+| `LogicLoop2GetState()` | Return the current task state. |
+| `LogicLoop2Get()` | Return pose, lap/segment progress, detection flags, and error state. |
+| `LogicLoop2GetRoute()` | Read route speeds, brake margin, and lap count. |
+| `LogicLoop2SetRoute(const LogicLoop2Route* route)` | Validate/apply route settings. |
+
+### 7.6 LogicReplay (Mode IV: Recording, Storage, and Replay)
+
+Files: `Source/Logic/LogicReplay.h` / `Source/Logic/LogicReplay.c`
+
+Coordinates a 10 ms recording/replay task, Navigator, Recorder, Steering, and Anchor. Recording uses supported manual forward motion, pauses, and stopped turns. Reverse travel beyond tolerance, excessive tilt, stale/invalid samples, invalid point gaps, and unsupported path changes invalidate the recording. Capacity is explicit: valid, incomplete, and capacity-ended paths are distinct states, and a truncated path is not silently accepted as complete.
+
+Paths can be saved/cleared through the A/B Flash slot. Current payload version is 3, with compatible legacy loading and validation. Replay requires manual placement at the recorded origin and heading. Its two-step start establishes balance/Ready before starting travel; it does not automatically localize the vehicle. Lookahead following slows for upcoming stops, handles recorded turns, checks path/goal error, and holds at the destination. Defaults are 0.24 m/s, 0.18 m lookahead, and 0.25 m brake margin.
+
+| Interface | Description |
+| --- | --- |
+| `LogicReplayInit()` | Initialize replay helpers and attempt to load/validate a saved path. |
+| `LogicReplayRecordToggle()` | Start supported manual recording or finish and validate the current recording. |
+| `LogicReplayArm()` | Prepare balancing and the ready state for an existing valid path. |
+| `LogicReplayStart()` | Prepare if needed, or begin replay after the ready/start confirmation. |
+| `LogicReplayStop()` | Stop replay/recording activity and motion/signaling. |
+| `LogicReplaySavePath()` | Save a complete valid path when activity checks permit it. |
+| `LogicReplayClearPath()` | Clear stored/RAM path state when permitted, reporting storage failure. |
+| `LogicReplayTask()` | Advance recording, validation, following, turning, stopping, and holding. |
+| `LogicReplayGetState()` | Return the current replay state. |
+| `LogicReplayGet()` | Return path validity/capacity, saved status, point count, pose, and progress. |
+| `LogicReplayGetConfig()` | Read speed, lookahead, and braking settings. |
+| `LogicReplaySetConfig(const LogicReplayConfig* config)` | Validate/apply replay settings. |
+
+### 7.7 LogicRemote (Mode V: Remote Drive and Hold)
+
+Files: `Source/Logic/LogicRemote.h` / `Source/Logic/LogicRemote.c`
+
+Runs every 10 ms, accepting normalized throttle/turn commands from the web serial interface and Bluetooth. Commands retain reception timestamps so delayed queue processing does not make old input appear fresh. It scales commands into target speed/yaw rate, signals horn requests, and returns to position hold after neutral/expired input and settling.
+
+Defaults are 0.30 m/s maximum speed, 2.0 rad/s maximum turn rate, and a 0.50 s timeout; the minimum configurable timeout is 0.20 s. Connection indication and input arbitration belong here rather than in the Bluetooth parser.
+
+| Interface | Description |
+| --- | --- |
+| `LogicRemoteInit()` | Initialize remote configuration/state and controller instances. |
+| `LogicRemoteStart()` | Begin remote activity and Balance startup. |
+| `LogicRemoteStop()` | Stop remote activity and clear motion input. |
+| `LogicRemoteSetInput(float throttle, float turn, uint8_t isHorn)` | Supply web throttle/turn/horn input with the current timestamp. |
+| `LogicRemoteSetTimedInput(float throttle, float turn, uint8_t isHorn, uint32_t tick)` | Supply web input with its original reception timestamp. |
+| `LogicRemoteResetInput(LogicRemoteSource source)` | Discard input state for the specified remote source. |
+| `LogicRemoteTask()` | Select usable input, update steering/speed, and settle into hold after stopping. |
+| `LogicRemoteGetState()` | Return the current remote state. |
+| `LogicRemoteGet()` | Return link/source information and current motion/hold targets. |
+| `LogicRemoteGetConfig()` | Read speed, turn-rate, and timeout limits. |
+| `LogicRemoteSetConfig(const LogicRemoteConfig* config)` | Validate/apply remote limits. |
+
+</details>
+
+<details>
+<summary><strong>8. Page (OLED Pages and Actions)</strong></summary>
+
+Location: `Source/Page/`
+
+Defines the concrete pages registered by MenuConfig. Most modules export const MenuPageConfig objects and keep callbacks private. PageMotion provides common Car actions and result messages. Status menus across all five modes include an Errors entry backed by Reporter. These pages format state and request operations; the control loops run in Control/Logic.
+
+### 8.1 PageMotion (Common Motion UI Actions)
+
+Files: `Source/Page/PageMotion.h` / `Source/Page/PageMotion.c`
+
+Translates CarResult values into menu notices/popups and coordinates calibration feedback. Returning from Settings does not silently advance the start sequence. Exit checks require stopping before leaving the active mode for Selection.
+
+| Interface | Description |
+| --- | --- |
+| `PageMotionPrepare(MenuPage previousPage)` | Prepare the selected mode when entering from Selection. |
+| `PageMotionStart()` | Request the next Car start action and show an operation-result notice on failure. |
+| `PageMotionStop()` | Request CarStop and display a failure notice if needed. |
+| `PageMotionCalibrate()` | Request calibration and show its running/failure popup. |
+| `PageMotionUpdateCalibration()` | Update the calibration popup after completion or failure. |
+| `PageMotionCanLeave(MenuPage next, MenuPage status, MenuPage settings)` | Permit supported status/settings navigation and guard exit to Selection. |
+
+### 8.2 PageSelection (Mode Selection)
+
+Files: `Source/Page/PageSelection.h` / `Source/Page/PageSelection.c`
+
+Lists MODE I through MODE V with descriptive subtitles. Its exit callback selects the corresponding CarMode and refuses a conflicting switch while the vehicle is busy.
+
+| Exported configuration | Purpose |
+| --- | --- |
+| `pageSelectionConfig` | Five-mode selection list, subtitles, and guarded mode-selection callback. |
+
+### 8.3 PageHold (Balance-Hold Pages)
+
+Files: `Source/Page/PageHold.h` / `Source/Page/PageHold.c`
+
+Provides Mode I controls and a Status menu linking live hold data, PID monitoring, and Errors. Common start/stop/calibration actions use PageMotion.
+
+| Exported configuration | Purpose |
+| --- | --- |
+| `pageHoldConfig` | Mode I main page and operation callbacks. |
+| `pageHoldStatusConfig` | Live balance/position-hold status. |
+| `pageHoldStatusMenuConfig` | Hold Status navigation menu. |
+
+### 8.4 PageLoop1 (Single-Loop Pages)
+
+Files: `Source/Page/PageLoop1.h` / `Source/Page/PageLoop1.c`
+
+Provides Mode II controls, route status, and Settings navigation. Displays task progress and goal information without owning the route state machine.
+
+| Exported configuration | Purpose |
+| --- | --- |
+| `pageLoop1Config` | Mode II main page and operation callbacks. |
+| `pageLoop1StatusConfig` | Status navigation including task details, PID monitoring, and Errors. |
+| `pageLoop1DetailsConfig` | Live single-loop state and progress. |
+
+### 8.5 PageLoop2 (Figure-Eight Pages)
+
+Files: `Source/Page/PageLoop2.h` / `Source/Page/PageLoop2.c`
+
+Provides Mode III controls and details including current/target laps, task progress, and navigation/goal state.
+
+| Exported configuration | Purpose |
+| --- | --- |
+| `pageLoop2Config` | Mode III main page and operation callbacks. |
+| `pageLoop2StatusConfig` | Status navigation including task details, PID monitoring, and Errors. |
+| `pageLoop2DetailsConfig` | Live figure-eight status and lap information. |
+
+### 8.6 PageReplay (Path-Replay Pages)
+
+Files: `Source/Page/PageReplay.h` / `Source/Page/PageReplay.c`
+
+Provides recording/start/stop actions, recording capacity/path-state feedback, storage operations, and replay status. The ready display supports manual origin/heading alignment and the second Start confirmation before travel.
+
+| Exported configuration | Purpose |
+| --- | --- |
+| `pageReplayConfig` | Mode IV main page and recording/start actions. |
+| `pageReplayStatusConfig` | Status navigation including replay details, PID monitoring, and Errors. |
+| `pageReplaySettingsConfig` | Replay settings navigation. |
+| `pageReplayStorageConfig` | Save/clear path operations. |
+| `pageReplayDetailsConfig` | Point count, path/storage state, and replay progress. |
+
+### 8.7 PageRemote (Remote-Control Pages)
+
+Files: `Source/Page/PageRemote.h` / `Source/Page/PageRemote.c`
+
+Provides Mode V controls and displays link/source, input, motion, and hold state. Remote command parsing and timeout behavior remain in Device/Logic.
+
+| Exported configuration | Purpose |
+| --- | --- |
+| `pageRemoteConfig` | Mode V main page and operation callbacks. |
+| `pageRemoteStatusConfig` | Status navigation including details, PID monitoring, and Errors. |
+| `pageRemoteDetailsConfig` | Live remote source/link and motion information. |
+
+### 8.8 PageSettings (Parameter and Settings Pages)
+
+Files: `Source/Page/PageSettings.h` / `Source/Page/PageSettings.c`
+
+Builds shared and mode-specific settings menus around EditorConfig parameter groups. EditorConfig owns names, units, steps, bounds, and live accessors; these pages adapt them to MenuParameter and display/edit interaction. Saving calls Persister and shows its result. Vehicle geometry and filter editing are guarded while the vehicle is busy.
+
+| Exported configuration | Purpose |
+| --- | --- |
+| `pageSettingsConfig` | Common settings navigation. |
+| `pageSettingsPositionConfig` | Position-loop Kp editing. |
+| `pageSettingsGlobalConfig` | Global settings navigation. |
+| `pageSettingsSpeedConfig` | Speed PI editing. |
+| `pageSettingsPitchConfig` | Pitch PD and midpoint editing. |
+| `pageSettingsLoop1Config` | Mode II settings navigation. |
+| `pageSettingsRouteConfig` | Mode II speeds and brake margin. |
+| `pageSettingsLoop2Config` | Mode III settings navigation. |
+| `pageSettingsLoop2MotionConfig` | Mode III motion settings navigation. |
+| `pageSettingsLoop2RouteConfig` | Mode III speeds, brake margin, and laps. |
+| `pageSettingsReplayMotionConfig` | Replay motion settings navigation. |
+| `pageSettingsReplayConfig` | Replay speed, lookahead, and brake margin. |
+| `pageSettingsRemoteMenuConfig` | Mode V settings navigation. |
+| `pageSettingsRemoteMotionConfig` | Mode V motion settings navigation. |
+| `pageSettingsRemoteConfig` | Remote speed/rate limits and input timeout. |
+| `pageSettingsBalanceConfig` | Pitch/speed tuning and Save Params action. |
+| `pageSettingsHoldConfig` | Anchor tuning navigation. |
+| `pageSettingsMotionConfig` | Mode II route and steering/line tuning navigation. |
+| `pageSettingsYawConfig` | Shared heading Kp. |
+| `pageSettingsYawRateConfig` | Shared yaw-rate Kp. |
+| `pageSettingsLineConfig` | Shared line-correction Kp/Kd. |
+| `pageSettingsGlobalParametersConfig` | Shared global parameter editing. |
+| `pageSettingsVehicleConfig` | Wheel diameters, wheel track, and encoder ratios. |
+| `pageSettingsFiltersConfig` | Filter-family navigation. |
+| `pageSettingsComplementaryConfig` | Complementary time constant. |
+| `pageSettingsLowPassConfig` | Speed and pitch-rate low-pass time constants. |
+| `pageSettingsKalmanConfig` | Kalman process/measurement noise settings. |
+| `pageSettingsMahonyConfig` | Mahony proportional/integral gains. |
+| `pageSettingsReferenceConfig` | Acceleration-reference full/max error thresholds. |
+
+### 8.9 PageMonitor (PID Monitor Page)
+
+Files: `Source/Page/PageMonitor.h` / `Source/Page/PageMonitor.c`
+
+Formats Monitor data for inspection of position, speed, and pitch control alongside attitude validity. Read-only monitoring does not modify gains or controller history.
+
+| Exported configuration | Purpose |
+| --- | --- |
+| `pageMonitorConfig` | Shared PID monitor status page. |
+
+### 8.10 PageReporter (Errors, Details, and Snapshot)
+
+Files: `Source/Page/PageReporter.h` / `Source/Page/PageReporter.c`
+
+Reuses the shared menu framework for Reporter inspection. Details show the error name, mode, first-error time, reason, and suggested action. Snapshot formatting depends on control, motion, or system content. Clear removes the RAM diagnostic record; it does not recover hardware or restart the vehicle.
+
+| Exported configuration | Purpose |
+| --- | --- |
+| `pageReporterConfig` | Errors menu with Details, Snapshot, and Clear entries. |
+| `pageReporterDetailsConfig` | Error identity, cause, and action display. |
+| `pageReporterSnapshotConfig` | Captured control/motion/system context display. |
+
+</details>
+
+<details>
+<summary><strong>9. Util (Shared Application Services)</strong></summary>
+
+Location: `Source/Util/`
+
+Provides calibration coordination, the serial-console protocol, shared parameter editing/persistence, signaling, math helpers, monitoring, diagnostics, and telemetry. These are application support services: they connect multiple layers where necessary rather than forming a hardware-independent utility library.
+
+### 9.1 MathUtil (Shared Scalar and Angle Math)
+
+File: `Source/Util/MathUtil.h`
+
+Header-only constants/macros for pi, angle conversion, scalar clamping, and angle wrapping. MathClamp assumes meaningful ordered bounds and does not reject NaN. MathWrapAngle returns zero for non-finite input; callers needing error detection must validate inputs themselves.
+
+| Interface | Description |
+| --- | --- |
+| `MathClamp(float value, float minValue, float maxValue)` | Clamp a scalar between the supplied minimum and maximum. |
+| `MathWrapAngle(float angle)` | Wrap a finite angle to [-pi, pi). |
+
+### 9.2 Telemetry (Common Status Snapshot)
+
+Files: `Source/Util/Telemetry.h` / `Source/Util/Telemetry.c`
+
+Collects selected mode, task phase/error, lap count, can-start/activity flags, Balance/attitude/odometry values, remote/IO flags, path/storage state, and goal information. The 15-value motion array has a fixed wire order with radians, rad/s, m/s, meters, duty percent, and normalized line position. Console serializes this data; Telemetry does not send bytes or alter control targets.
+
+| Interface | Description |
+| --- | --- |
+| `TelemetryGetMode()` | Build mode/phase/error/activity information from Car and the selected Logic module. |
+| `TelemetryRead(TelemetryData* data)` | Fill the caller's telemetry structure from the current shared application state. |
+
+### 9.3 Console (Browser/Serial Protocol Service)
+
+Files: `Source/Util/Console.h` / `Source/Util/Console.c`
+
+Runs a 5 ms background task to process bounded serial input, route commands, queue replies, and send display/telemetry updates. Uses a framed binary protocol with `0xAA 0x55` headers, frame types, lengths, and checksum validation. It supports key injection, synchronization, parameter editing/saving, start/stop/calibration, remote input, and keepalive handling. Bluetooth input is routed to binary-console handling or the Bluetooth command parser as appropriate.
+
+Outgoing content includes OLED pages, motion/goal data, hardware flags, greyscale frames, scheduler timing, filter comparisons, parameter values, and Reporter data. Traffic is paced by channel/session state to limit cooperative task work; enqueued serial traffic is not guaranteed to reach the host immediately.
+
+| Interface | Description |
+| --- | --- |
+| `ConsoleInit(Serial* serial, const OLED* display)` | Bind debug Serial/display, reset protocol/session state, and register processing. |
+| `ConsoleTask()` | Process input, operation replies, and paced outbound status/display traffic. |
+| `ConsoleRequestSync()` | Request retransmission of the console's current display/configuration state. |
+
+### 9.4 EditorConfig (Central Parameter Catalog)
+
+Files: `Source/Util/EditorConfig.h` / `Source/Util/EditorConfig.c`
+
+Defines 39 editable/persisted values across position/hold, speed, pitch/midpoint, route, steering, line correction, replay, remote, vehicle, and filter groups. Names, units, edit steps, ranges, and read/write adapters are shared by OLED, Console, and Persister.
+
+Adapters convert user-facing units such as millimeters, milliseconds, degrees, percentages, and scaled Kalman noise values into each module's native units. Cross-field checks remain in the owning configuration setters. This catalog is the central application parameter definition; it does not contain every read-only status value shown on the OLED.
+
+| Interface | Description |
+| --- | --- |
+| `EditorConfigGet(ParameterGroupId id)` | Return a parameter group by ID, or NULL for an invalid ID. |
+
+### 9.5 Persister (Application Parameter Persistence)
+
+Files: `Source/Util/Persister.h` / `Source/Util/Persister.c`
+
+Serializes the EditorConfig catalog into Flash's parameter slot. Current payload version is 4; legacy versions 1/2 contain 24 values and version 3 contains 29. Missing newer fields receive current defaults, and supported legacy remote timeouts are adjusted to the current minimum. Loaded metadata ranges and coupled filter settings are validated before applying values.
+
+Geometry and filter configurations are applied as grouped settings; remaining values use Editor. Migrated parameters remain unsaved until explicitly saved. Save/load require an idle vehicle. Empty storage keeps RAM defaults; unusable nonempty storage reports INV_STORE_DATA. Flash handles A/B selection, CRC, and commit mechanics; this module handles parameter meaning/version migration.
+
+| Interface | Description |
+| --- | --- |
+| `PersisterGetStatus()` | Return RAM-only, unsaved, or saved status using load/save state and the Editor revision. |
+| `PersisterSave()` | Read the parameter catalog and write the current payload version, reporting invalid data or write failure. |
+| `PersisterLoad()` | Load a supported payload version, validate/migrate it, and apply settings without automatically saving. |
+
+### 9.6 Editor (Validated Parameter Access)
+
+Files: `Source/Util/Editor.h` / `Source/Util/Editor.c`
+
+Provides one access path for ParameterGroup metadata and read/write callbacks. Successful writes validate finite values and metadata bounds, then read back the effective value. A global revision increments when the effective value changes; Persister uses it to track unsaved edits. Direct module setter calls do not automatically increment this revision.
+
+| Interface | Description |
+| --- | --- |
+| `EditorGet(const ParameterGroup* group, uint8_t index)` | Return one parameter's metadata, or NULL for invalid group/index. |
+| `EditorRead(const ParameterGroup* group, uint8_t index, float* value)` | Read a finite live value through the group's accessor. |
+| `EditorGetRevision()` | Return the shared parameter-edit revision. |
+| `EditorWrite(const ParameterGroup* group, uint8_t index, float value)` | Validate, apply, and read back an edit; increment revision only for an effective change. |
+
+### 9.7 Calibrator (Calibration Coordination)
+
+Files: `Source/Util/Calibrator.h` / `Source/Util/Calibrator.c`
+
+Starts stationary attitude calibration only when the vehicle is idle. It can request Estimator recovery, watches faults, and applies a 5 s calibration timeout. CalibratorGet refreshes completion/failure state when polled; there is no separate calibration task. The actual stable-sample/bias algorithm remains in Attitude.
+
+| Interface | Description |
+| --- | --- |
+| `CalibratorStart()` | Check idle/readiness, recover if needed, and begin a calibration reporting round. |
+| `CalibratorGet()` | Refresh and return calibration state, elapsed time, and calibrated status. |
+
+### 9.8 Monitor (Shared PID/Attitude Monitor Data)
+
+Files: `Source/Util/Monitor.h` / `Source/Util/Monitor.c`
+
+Builds a shared snapshot on demand from Balance, Attitude, and position/speed/pitch gains. Attitude validity additionally requires calibration and an age no greater than 30 ms. This supports the OLED monitor without adding another control task.
+
+| Interface | Description |
+| --- | --- |
+| `MonitorGet()` | Refresh and return controller/attitude/gain data with age and validity flags. |
+
+### 9.9 Indicator (Timed Buzzer and LED Cue)
+
+Files: `Source/Util/Indicator.h` / `Source/Util/Indicator.c`
+
+Coordinates an optional buzzer and LED for waypoint/operation cues. A trigger schedules IndicatorStop after the requested duration; triggering again restarts the duration. Uses the cooperative scheduler rather than blocking delays.
+
+| Interface | Description |
+| --- | --- |
+| `IndicatorInit(const Buzzer* buzzer, const LED* led)` | Bind signaling devices and clear previous activity. |
+| `IndicatorTrigger(uint32_t durationMs)` | Turn on bound devices and schedule automatic stop after durationMs. |
+| `IndicatorStop()` | Turn off bound devices and remove the stop callback. |
+| `IndicatorIsActive()` | Return the current signaling state. |
+
+### 9.10 Reporter (Global First-Error Record)
+
+Files: `Source/Util/Reporter.h` / `Source/Util/Reporter.c`
+
+Keeps one first-error record in RAM per accepted operation round: source, source-scoped code, mode, first-error tick, sequence, and an optional snapshot. Codes use ERR (error), INV (invalid), and EXC (exception) prefixes. Numeric codes repeat across sources, so a source/code pair is required to identify a fault.
+
+Later reports preserve the original cause; the first available snapshot may be attached afterward. Snapshot content can describe control, task motion, or initialization context. A lookup table supplies the display name, reason, and suggested action. Reporter records diagnostics; each owning module still performs its own stop/recovery logic. Records are not retained across a reset.
+
+| Interface | Description |
+| --- | --- |
+| `ReporterInit()` | Clear diagnostic state and reset sequence numbering. |
+| `ReporterBegin(ReporterMode mode)` | Begin an operation round for a mode, clearing the preceding record while retaining sequence progression. |
+| `ReporterSet(ReporterSource source, ReporterCode code)` | Latch the first nonempty source/code pair in the current round. |
+| `ReporterSetSnapshot(ReporterSource source, ReporterCode code, const ReporterSnapshot* snapshot)` | Latch a cause if absent and attach the first available nonempty snapshot without replacing the original cause. |
+| `ReporterGet(ReporterData* data)` | Copy the current record inside a short critical section. |
+| `ReporterClear()` | Clear RAM diagnostics while retaining mode/sequence context; does not stop, recover, or start modules. |
+| `ReporterGetInfo(ReporterSource source, ReporterCode code)` | Look up display name, reason, and action using source/code, with no-error/unknown fallbacks. |
+
+</details>
