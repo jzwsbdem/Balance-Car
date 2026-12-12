@@ -1,0 +1,152 @@
+{
+  "name": "BO0STBUCKLDO",
+  "owner_uuid": "ea928d02743c4eeabd262c2904b27a33",
+  "creator_uuid": "ea928d02743c4eeabd262c2904b27a33",
+  "created_at": "2026-11-06 02:03:59",
+  "updated_at": "2026-11-06 02:03:59",
+  "modifier_uuid": "ea928d02743c4eeabd262c2904b27a33",
+  "content": "",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "3a823910a72058f6",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "config": {
+    "defaultSheet": "3a823910a72058f6",
+    "settings": {
+      "UNIVERSAL": {
+        "dataType": "UNIVERSAL",
+        "data": {
+          "allowLibRename": true,
+          "defaultNetName": true,
+          "wireMultipleNet": true,
+          "netFlagCrossLayerConnection": true,
+          "netLabelCrossPageConnection": true,
+          "busGenerateNetClass": true,
+          "relevanceDisplayRow": "SINGLE",
+          "relevanceBelongSchPage": "NAME",
+          "relevanceLocation": "ZONE",
+          "multipartCrossLayer": true,
+          "nonElectronicAddIntoBom": false,
+          "nonElectronicUpdatePcb": false
+        }
+      }
+    }
+  },
+  "profile": {
+    "boards": {
+      "738e2f034a9a697f": {
+        "uuid": "738e2f034a9a697f",
+        "title": "BOOST",
+        "zIndex": 4
+      },
+      "676340277298f078": {
+        "uuid": "676340277298f078",
+        "title": "BUCK",
+        "zIndex": 3
+      },
+      "58fc455683b0b418": {
+        "uuid": "58fc455683b0b418",
+        "title": "ldo",
+        "zIndex": 2
+      }
+    },
+    "schematics": {
+      "7ffd3cd0593f0909": {
+        "uuid": "7ffd3cd0593f0909",
+        "name": "Schematic2",
+        "board": "58fc455683b0b418",
+        "source": "",
+        "version": "1795522169697",
+        "updateTime": 1795522169697
+      },
+      "2e696689f84c20e0": {
+        "uuid": "2e696689f84c20e0",
+        "name": "Schematic3",
+        "board": "676340277298f078",
+        "source": "",
+        "version": "1795509453096",
+        "updateTime": 1795509453096
+      },
+      "dcb636df1f04c7bf": {
+        "uuid": "dcb636df1f04c7bf",
+        "name": "Schematic4",
+        "board": "738e2f034a9a697f",
+        "source": "",
+        "version": "1793351773729",
+        "updateTime": 1793351773729
+      }
+    },
+    "sheets": {
+      "e703fcb0799f34b9": {
+        "uuid": "e703fcb0799f34b9",
+        "title": "ldo",
+        "schematic_uuid": "7ffd3cd0593f0909",
+        "zIndex": 1,
+        "source": "",
+        "version": "1795522169697",
+        "updateTime": 1795522169697
+      },
+      "b17dd0cd4389a737": {
+        "uuid": "b17dd0cd4389a737",
+        "title": "BUCK",
+        "schematic_uuid": "2e696689f84c20e0",
+        "zIndex": 1,
+        "source": "",
+        "version": "1795509453096",
+        "updateTime": 1795509453096
+      },
+      "f1f0ace52685b6af": {
+        "uuid": "f1f0ace52685b6af",
+        "title": "BOOST",
+        "schematic_uuid": "dcb636df1f04c7bf",
+        "zIndex": 1,
+        "source": "",
+        "version": "1793351773729",
+        "updateTime": 1793351773729
+      }
+    },
+    "pcbs": {
+      "61af248399748d60": {
+        "uuid": "61af248399748d60",
+        "title": "BOOST",
+        "board": "738e2f034a9a697f",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1793616892758",
+        "updateTime": 1793616892758
+      },
+      "75cf4cc4090d74a8": {
+        "uuid": "75cf4cc4090d74a8",
+        "title": "BUCK",
+        "board": "676340277298f078",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1795586287493",
+        "updateTime": 1795586287493
+      },
+      "8d2462ed34d6c134": {
+        "uuid": "8d2462ed34d6c134",
+        "title": "ldo",
+        "board": "58fc455683b0b418",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1795834151072",
+        "updateTime": 1795834151072
+      }
+    },
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "ea928d02743c4eeabd262c2904b27a33"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  }
+}

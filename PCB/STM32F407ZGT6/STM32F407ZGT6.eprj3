@@ -1,0 +1,71 @@
+{
+  "name": "F107",
+  "owner_uuid": "ea928d02743c4eeabd262c2904b27a33",
+  "creator_uuid": "ea928d02743c4eeabd262c2904b27a33",
+  "created_at": "2026-11-05 01:30:40",
+  "updated_at": "2026-11-05 01:30:40",
+  "modifier_uuid": "ea928d02743c4eeabd262c2904b27a33",
+  "content": "<h1><strong><em>STM32F407ZGT6_STM32F407ZET6通用型最小系统板</em></strong></h1>\n<p> </p>\n<p><span style=\"color:#236fa1;font-size:18px;\">B站     @逸灏Yihao</span></p>\n<p><span style=\"color:#236fa1;font-size:18px;\">CSDN @想要亿只独角兽</span></p>\n<p> </p>\n<p><span style=\"color:#e67e23;\"><em><strong><span style=\"font-size:18px;\">三连支持一下呗或者可以打赏一下（嘻嘻）</span></strong></em></span></p>\n<p> </p>\n<p><span style=\"color:#e67e23;\"><em><strong><span style=\"font-size:18px;\"><img src=\"//image.lceda.cn/pullimage/C1aV2cFirViWlhoboR0LFqH7fqZhswRsmOTptwkd.png\" alt=\"\" width=\"280\" height=\"280\"></span></strong></em></span></p>\n<p> </p>\n<p><span style=\"color:#e03e2d;font-size:16px;\"><strong>功能简介：</strong></span></p>\n<p><strong>①引出109 IO口</strong></p>\n<p><strong>②两个type-C接口，一个是USB_OTG,一个是USB_UART（使用串口时需要将A9\\A10的跳线帽插上）</strong></p>\n<p><strong>   板载CH340C，用于串口烧录（进行串口烧录时，需将拨动开关对应的BOOT0置1并将A9\\A10的跳线帽插上）</strong></p>\n<p><strong>③一个唤醒按键，一个复位按键</strong></p>\n<p><strong>④8080并LCD接口（对应转接板见主页开源工程）</strong></p>\n<p><strong>⑤SWD下载接口</strong></p>\n<p><strong>⑥BOOT设置（拨动开关实现）</strong></p>\n<p><strong>⑦TF卡</strong></p>\n<p><strong>⑧备用电池底座</strong></p>\n<p> </p>\n<p><span style=\"color:#2dc26b;\"><em><strong>物料总成本=芯片+10</strong></em></span></p>\n<p><span style=\"color:#2dc26b;\"><em><strong>（目前是2023、7、29: 芯片是41元</strong></em></span></p>\n<p><span style=\"color:#2dc26b;\"><em><strong> 2023-8-13：芯片是31元）</strong></em></span></p>\n<p> </p>\n<p><span style=\"color:#e03e2d;\"><strong>实物展示</strong></span></p>\n<p><strong><img src=\"//image.lceda.cn/pullimage/Rp7EbOrpNLOOFlB91AJrGA2iqQ4XnKAPAOglDyjV.jpeg\" alt=\"\" width=\"311\" height=\"415\"></strong></p>\n<p> </p>\n<p><img src=\"//image.lceda.cn/pullimage/GgpGQRSJUbizF50Ynmpj7fbWJU87PWWsusJaggQa.jpeg\" alt=\"\" width=\"304\" height=\"437\"></p>\n<p><strong> </strong></p>\n<p> </p>\n<p><strong><em>参考</em></strong></p>\n<p><em>正点原子  </em><em>野火  </em><em>反客科技  </em><em>立创梁山派</em></p>\n<p> </p>\n<p><strong><em>版权声明：</em></strong></p>\n<p><span style=\"font-size:12px;\">本硬件设计在CC-BY-NC-ND-3.0协议下发布，仅供爱好者DIY学习交流使用，严禁任何形式的商业使用。本设计按原样提供，不提供任何形式的工作保障/售后保修，不对任何因产品设计、操作不当以及违反当地法律法规所造成的制作人、第三方人身财产资源损坏/损害的后果及连带责任负责</span></p>\n<p> </p>\n<p><span style=\"font-size:36px;color:#3598db;\"><strong><em>已经测试成功的外设</em></strong></span></p>\n<p><span style=\"font-size:36px;color:#3598db;\"><strong><em><span style=\"font-size:14px;color:#000000;\">点灯、串口打印、ADC</span></em></strong></span></p>\n<p><span style=\"font-size:36px;color:#3598db;\"><strong><em><span style=\"font-size:14px;color:#000000;\">DAC--产生4KHz正弦波</span></em></strong></span></p>\n<p><span style=\"font-size:36px;color:#3598db;\"><strong><em><span style=\"font-size:14px;color:#000000;\"><img src=\"//image.lceda.cn/pullimage/tm0BMrr5bT7xPnPZLNoYbEyrhw5EWL9vhYm84sCQ.jpeg\" alt=\"\" width=\"364\" height=\"273\"></span></em></strong></span></p>\n<p><em><strong><span style=\"font-size:14px;color:#000000;\">4.3寸TFT屏幕测试成功（FPC-TFTLCD转接板见主页开源工程）</span></strong></em></p>\n<p><span style=\"font-size:14px;color:#000000;\"><img src=\"//image.lceda.cn/pullimage/EFZIF1KFVxWEBk4DHWBQkPZcbz4nplcfR5bG3gkj.jpeg\" alt=\"\" width=\"540\" height=\"405\"></span></p>\n<p> </p>",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "config": {
+    "defaultSheet": "",
+    "settings": {}
+  },
+  "profile": {
+    "boards": {
+      "37414d9c54d98cad": {
+        "uuid": "37414d9c54d98cad",
+        "title": "Board F407",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "d996c3b03cda463abcc775bc475a4e9d": {
+        "uuid": "d996c3b03cda463abcc775bc475a4e9d",
+        "name": "Schematic i",
+        "board": "37414d9c54d98cad",
+        "source": "",
+        "version": "1794676380541",
+        "updateTime": 1794676380541
+      }
+    },
+    "sheets": {
+      "2f6f3dd35d7649fcbeba6cfd882efb8b": {
+        "uuid": "2f6f3dd35d7649fcbeba6cfd882efb8b",
+        "title": "P1",
+        "schematic_uuid": "d996c3b03cda463abcc775bc475a4e9d",
+        "zIndex": 1,
+        "version": "1794676380541",
+        "updateTime": 1794676380541
+      }
+    },
+    "pcbs": {
+      "570a620a022048c68f8bac4a6610b182": {
+        "uuid": "570a620a022048c68f8bac4a6610b182",
+        "title": "STM32F407ZGT6",
+        "board": "37414d9c54d98cad",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1795868437917",
+        "updateTime": 1795868437917
+      }
+    },
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "ea928d02743c4eeabd262c2904b27a33"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  }
+}

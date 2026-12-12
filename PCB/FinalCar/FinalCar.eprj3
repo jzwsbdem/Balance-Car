@@ -1,0 +1,96 @@
+{
+  "name": "FinalCar",
+  "owner_uuid": "ea928d02743c4eeabd262c2904b27a33",
+  "creator_uuid": "ea928d02743c4eeabd262c2904b27a33",
+  "created_at": "2026-11-24 12:32:36",
+  "updated_at": "2026-11-24 12:32:36",
+  "modifier_uuid": "ea928d02743c4eeabd262c2904b27a33",
+  "content": "<p><strong>B站江协同款平衡小车底板（10*6cm免费打样)，布局几乎相同，方便自己复刻学习。</strong></p>\n<p><strong>所有材料成本大约207元。如果你购买过B站江协的STM32学习套件</strong><strong>（即已有OLED、MPU6050、TB6612FNG电机驱动、STM32F103C8T6、UART转串口）</strong></p>\n<p><strong>那剩余材料成本仅需大约155元，不用207元。还需购买：</strong></p>\n<p><strong>370型号带霍尔编码器直流电机6V620转两个、电机支架两个、M3螺丝螺母若干(螺丝5mm长，至少12个)和4个铜柱、直径65mm橡胶轮胎和联轴器各两个、HC-04双模蓝牙模块一个</strong><strong>、NRF24L01无线模块一个、</strong><strong>DC-DC三脚降压电源模块5V一个、AMS1117三脚电源模块3.3V一个、两个18650锂电池、两个槽位的18650锂电池（7.4V）的电池盒带开关、</strong><strong>KF301-2P接线端子十字5mm一个、</strong><strong>2脚贴片轻触开关3*6mm四个、</strong><strong>XH2.54直插座6P两个、2.54mm排座20P两个、2.54mm排座3P两个、2.54mm排座6P一个、2.54mm排座4P两个、双排排针</strong><strong>2.54mm</strong><strong>母座2*4P一个、2.54mm排座8P三个。</strong></p>\n<p>作者由衷地道歉，请所有之前已经打过这款板子的同学注意！！！之前由于本人失误，在4月10日左右一次修改时没有重新铺铜，导致无线模块处有些网络短路，是不能使用的！！！</p>\n<p><img src=\"https://image.lceda.cn/oshwhub/pullImage/4e108f00bd5843d28edf45d6632884c3.jpg\" alt=\"\" width=\"322\" height=\"286\"></p>\n<p>如果发现自己打出来的板子或即将要打的板子，无线通信模块处是这种样子，请停止使用！</p>\n<p>4月12日发现后，已经重新修改，目前的为正确版本，本人已经打板测试过可以正常使用。再次对所有被我添麻烦的同学说声对不起</p>\n<p><strong>注意事项：</strong></p>\n<p><strong>一、电机有可能使电源电压不稳，导致蓝牙重启断联甚至单片机重启，建议重要模块与电机分开供电，再使用一个18650锂电池经过稳压3.3V给PCB板子上的模块供电，只要保证两个电源共地即可（即负极连接在一起）。</strong></p>\n<p><strong>二、2.54mm排座可能不能很好的固定模块，比如HC-04蓝牙模块、电机编码器双头线仍可能松动，可以另想办法固定（比如直接焊接、用胶带固定等）。</strong></p>\n<p><strong>三、小车身上的任何部件偏移导致整体重心偏移，都可能使最适PID参数变化，所以最好使所有部件固定牢固。</strong></p>\n<p><strong>四、请仔细检查购买的</strong><strong>DC-DC三脚降压电源模块5V和AMS1117三脚电源模块3.3V，它们的封装是否能和PCB板上的对应，否则有可能会出现放不下的问题。当然，也可以通过在</strong><strong>反面</strong><strong>焊接</strong><strong>解决。</strong></p>\n<p><strong>五、请注意，电机部分的XH2.54直插座是有防呆设计，有方向的。在焊接之前请仔细检查线序是否对应，否则可能导致编码器的正负极接反，无法正常工作。有同学反映，如果已经不幸接反了，只需再买一条反向的线就可解决，比如PH2.0转XH2.54双头同向的线改成PH2.0转XH2.54双头反向的线。</strong></p>\n<p><strong>六、请仔细检查购买的电机的参数，江协的是6V的电机，不要买到12V的了。如果已经不幸买成12V的了，为了不影响观看———具体解决方法放在描述的最后，请下滑到最后查看。</strong></p>\n<p><strong>七、PCB板上的蓝牙模块封装与市面上大部分蓝牙模块一致，TX和RX就是应该反接的，可放心插入。</strong></p>\n<p><img src=\"https://image.lceda.cn/oshwhub/pullImage/87af2ee51fc343c292df87a871c17ff4.jpg\" alt=\"\" width=\"1274\" height=\"668\"></p>\n<p> </p>\n<p><img src=\"https://image.lceda.cn/oshwhub/pullImage/a706f37f0e544270b3aec31a067794af.jpg\" alt=\"\" width=\"1274\" height=\"956\"></p>\n<p> </p>\n<p>特别说明，M1、M2位置与江协不同，接线时注意。电源模块位置做了微调整。</p>\n<p> </p>\n<p><img src=\"https://image.lceda.cn/oshwhub/pullImage/7d8d8d52905f489dad8191c7b3000267.png\" alt=\"\" width=\"1274\" height=\"674\"></p>\n<p> </p>\n<p><img src=\"https://image.lceda.cn/oshwhub/pullImage/037afdc61dd547aeaa220c148244759f.png\" alt=\"\" width=\"1274\" height=\"660\"></p>\n<p> </p>\n<p>图中的孔位（孔内径3.1mm，最大可塞入M3的螺丝）是为了适配电机支架，使PCB板可以直接作为平衡车底板，进一步节约成本以及方便复刻。</p>\n<p>由于10*6cm的PCB板尺寸较小，孔位更适配宇310型号的电机（比370电机更短一些，性能一样），370型号的放不下，就可以如下图所示，仅用两个孔固定，多的伸到外面。</p>\n<p><img src=\"https://image.lceda.cn/oshwhub/pullImage/5f8e68c1da8143ebb23bd60033d5b9c3.jpg\" alt=\"\"></p>\n<p> </p>\n<p><strong>错买12V电机解决方案：</strong></p>\n<p><strong>两节锂电池也是可以带动12V电机的，但会导致电压不稳蓝牙断联单片机重启。需改变</strong></p>\n<p><img src=\"https://image.lceda.cn/oshwhub/pullImage/77de977a37024f1d928dd5b5aae72084.png\"></p>\n<p><strong>电源部分不需要DC-DC5V稳压模块了，只留LDO3.3V稳压模块。还需购买一个18650的3.7V锂电池及其单节3.7V电池盒。</strong></p>\n<p><strong>现要改变接线：</strong></p>\n<p><strong>LDO3.3V稳压模块依然插着。DC-DC5V稳压模块拔下来，只留下空的3孔排座</strong></p>\n<p><strong>7.4V电池盒电源正极接接线端子正极，7.4V电池盒电源负极接接线端子负极；</strong></p>\n<p><strong>3.7V电池盒正极接DC-DC5V模块留下来的空排座的VO处，3.7V电池盒负极接DC-DC5V模块留下来的空排座的GND处</strong></p>\n<p><strong>3.7V电池盒的线可以跟杜邦线焊一块，这样方便插入排座。</strong></p>\n<p><strong>完成上述步骤，就可正常使用了。</strong></p>",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "c9c32385b14b8b25",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "config": {
+    "defaultSheet": "c9c32385b14b8b25",
+    "settings": {
+      "UNIVERSAL": {
+        "dataType": "UNIVERSAL",
+        "data": {
+          "allowLibRename": true,
+          "defaultNetName": true,
+          "wireMultipleNet": true,
+          "netFlagCrossLayerConnection": true,
+          "netLabelCrossPageConnection": true,
+          "busGenerateNetClass": true,
+          "relevanceDisplayRow": "SINGLE",
+          "relevanceBelongSchPage": "NAME",
+          "relevanceLocation": "ZONE"
+        }
+      }
+    }
+  },
+  "profile": {
+    "boards": {
+      "ec34ebbeacb81058": {
+        "uuid": "ec34ebbeacb81058",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "cfc641dbc4ab3842": {
+        "uuid": "cfc641dbc4ab3842",
+        "name": "Schematic1",
+        "board": "ec34ebbeacb81058",
+        "source": "",
+        "version": "1796486515367",
+        "updateTime": 1796486515367
+      }
+    },
+    "sheets": {
+      "22b3d8df7adad99d": {
+        "uuid": "22b3d8df7adad99d",
+        "title": "P1",
+        "schematic_uuid": "cfc641dbc4ab3842",
+        "zIndex": 1,
+        "source": "",
+        "version": "1796486515367",
+        "updateTime": 1796486515367
+      }
+    },
+    "pcbs": {
+      "945b5a383cb3f4ec": {
+        "uuid": "945b5a383cb3f4ec",
+        "title": "Example",
+        "board": "",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1795536431096",
+        "updateTime": 1795536431096
+      },
+      "f98f1cb0e8a3f886": {
+        "uuid": "f98f1cb0e8a3f886",
+        "title": "FinalCar",
+        "board": "ec34ebbeacb81058",
+        "parent_uuid": "",
+        "source": "",
+        "version": "1796495254316",
+        "updateTime": 1796495254316
+      }
+    },
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "ea928d02743c4eeabd262c2904b27a33"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  }
+}
