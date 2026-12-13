@@ -27,6 +27,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "Car.h"
+#include "Board.h"
+#include "Scheduler.h"
 
 /* USER CODE END Includes */
 
@@ -112,7 +114,8 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    CarProcess();
+    BoardProcess();
+    TaskProcess();
   }
   /* USER CODE END 3 */
 }
@@ -175,6 +178,7 @@ void Error_Handler(void)
   /* USER CODE BEGIN Error_Handler_Debug */
   /* User can add his own implementation to report the HAL error return state */
   __disable_irq();
+  BoardMotionEmergencyStop();
   while (1)
   {
   }
