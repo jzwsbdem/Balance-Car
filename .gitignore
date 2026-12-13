@@ -1,0 +1,10 @@
+/MDK-ARM/SmartCarCode/
+/MDK-ARM/.vscode/
+*.uvguix.*
+*.uvprojx.bak
+*.uvoptx.bak
+/.vscode/
+/.mxproject
+.DS_Store
+Thumbs.db
+*.tmp
