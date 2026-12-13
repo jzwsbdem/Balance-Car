@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BALANCE CAR RACK // CONSOLE</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-tag">SYS</span>
+      <div>
+        <div class="brand-title">BALANCE CAR RACK // CONSOLE</div>
+        <div class="brand-sub">Powered by JZWSBDEM [Narcissus-Technology]</div>
+      </div>
+    </div>
+
+    <div class="top-controls">
+      <select id="transportSelect" aria-label="Connection type">
+        <option value="usb" selected>USB</option>
+        <option value="bluetooth">Bluetooth (SPP)</option>
+      </select>
+      <select id="baudSelect" title="Baud Rate">
+        <option value="115200">115200</option>
+        <option value="230400">230400</option>
+        <option value="460800" selected>460800</option>
+        <option value="921600">921600</option>
+      </select>
+      <button id="connectBtn" class="btn-accent">CONNECT</button>
+      <button id="remotePadBtn" disabled title="Available only in MODE V (Remote Control)">PAD</button>
+      <button id="estopBtn" class="btn-danger" disabled title="Request motor output shutdown over serial">CUT OUTPUT</button>
+      <div id="statusBadge" class="status-pill">
+        <span id="statusDot" class="led-sq err"></span>
+        <span id="statusText">OFFLINE</span>
+      </div>
+    </div>
+  </header>
+
+  <div id="apiWarn" class="warn-bar">
+    [ERR] Web Serial API unavailable. Open this console in Chrome or Edge desktop.
+  </div>
+
+  <main class="workspace">
+
+    <section class="left-col">
+
+      <div class="panel">
+        <div class="panel-hd">
+          <span class="panel-title">[01] WAVEFORM // OSCILLOSCOPE</span>
+          <div class="panel-tools">
+            <button class="btn-tab active" data-group="pitch">PITCH</button>
+            <button class="btn-tab" data-group="filter">FILTER</button>
+            <button class="btn-tab" data-group="speed">SPEED</button>
+            <button class="btn-tab" data-group="position">POS</button>
+            <button class="btn-tab" data-group="duty">DUTY</button>
+            <button class="btn-tab" data-group="yaw">YAW</button>
+            <button class="btn-tab" data-group="rate">RATE</button>
+            <button class="btn-tab" data-group="line">LINE</button>
+            <button id="freezeBtn">FREEZE</button>
+            <button id="clearScopeBtn">CLR</button>
+            <button id="recordBtn" disabled>REC</button>
+            <button id="csvBtn" disabled>CSV</button>
+          </div>
+        </div>
+        <div class="panel-bd">
+          <div class="scope-wrap">
+            <canvas id="scope"></canvas>
+          </div>
+          <div class="scope-legend">
+            <div id="scopeLegend" class="legend-items"></div>
+            <span id="scopeStatus">TELEMETRY STANDBY (AWAITING 0x02 FRAME)</span>
+          </div>
+        </div>
+      </div>
+
+
+      <div class="left-bottom">
+
+        <div class="panel">
+          <div class="panel-hd">
+            <span class="panel-title">[02] EDITOR</span>
+            <div class="panel-tools">
+              <select id="editorGroupSelect" title="Parameter Group">
+                <option value="all" selected>ALL GROUPS</option>
+                <option value="global">Global</option>
+                <option value="11">Vehicle</option>
+                <option value="12">Filters / Complementary</option>
+                <option value="13">Filters / LowPass</option>
+                <option value="14">Filters / Kalman</option>
+                <option value="15">Filters / Mahony</option>
+                <option value="16">Filters / Reference</option>
+                <option value="3">Pitch PID</option>
+                <option value="2">Speed PID</option>
+                <option value="0">Position PID</option>
+                <option value="4">Single Loop Route</option>
+                <option value="8">Figure Eight Route</option>
+                <option value="5">Yaw PID</option>
+                <option value="6">Yaw Rate PID</option>
+                <option value="7">Line Follow PID</option>
+                <option value="9">Replay</option>
+                <option value="10">Remote</option>
+              </select>
+              <button id="pidApplyBtn" disabled>APPLY</button>
+              <button id="pidSaveBtn" disabled title="Save applied parameters to Flash while stopped">SAVE</button>
+            </div>
+          </div>
+          <div class="panel-bd editor-bd">
+            <div class="console-feedback"><span id="pidStorageState">—</span> <span id="pidSaveStatus" role="status"></span></div>
+            <table class="pid-table">
+              <thead>
+                <tr>
+                  <th>GROUP</th>
+                  <th>PARAM</th>
+                  <th>VALUE</th>
+                  <th>STEP</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="pid-group-row" data-group-hdr="global"><td colspan="4">01 // GLOBAL</td></tr>
+                <tr class="pid-row" data-slot="6" data-loop="3" data-idx="2" data-display-group="global" data-step="0.1" data-min="-15" data-max="15">
+                  <td>Global</td>
+                  <td>Mid <span class="param-unit">deg</span></td>
+                  <td><input class="pid-input" type="text" value="-4.500" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="1" data-loop="1" data-idx="0" data-display-group="global" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Global</td>
+                  <td>BMax Speed <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.400" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="3"><td colspan="4">02 // PITCH PID</td></tr>
+                <tr class="pid-row" data-slot="4" data-loop="3" data-idx="0" data-step="1" data-min="-1000" data-max="1000">
+                  <td>Pitch</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="5" data-loop="3" data-idx="1" data-step="0.1" data-min="-1000" data-max="1000">
+                  <td>Pitch</td>
+                  <td>Kd</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="2"><td colspan="4">03 // SPEED PID</td></tr>
+                <tr class="pid-row" data-slot="2" data-loop="2" data-idx="0" data-step="0.1" data-min="-1000" data-max="1000">
+                  <td>Speed</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="3" data-loop="2" data-idx="1" data-step="0.001" data-min="-1000" data-max="1000">
+                  <td>Speed</td>
+                  <td>Ki</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="0"><td colspan="4">04 // POSITION PID</td></tr>
+                <tr class="pid-row" data-slot="0" data-loop="0" data-idx="0" data-step="0.1" data-min="-1000" data-max="1000">
+                  <td>Position</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="4"><td colspan="4">05 // SINGLE LOOP ROUTE</td></tr>
+                <tr class="pid-row" data-slot="7" data-loop="4" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Route</td>
+                  <td>Straight <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.280" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="8" data-loop="4" data-idx="1" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Route</td>
+                  <td>Arc <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="9" data-loop="4" data-idx="2" data-step="0.01" data-min="0" data-max="0.5">
+                  <td>Route</td>
+                  <td>Brake dist <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="8"><td colspan="4">06 // FIGURE EIGHT ROUTE</td></tr>
+                <tr class="pid-row" data-slot="14" data-loop="8" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Loop2</td>
+                  <td>Straight <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.280" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="15" data-loop="8" data-idx="1" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Loop2</td>
+                  <td>Arc <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="16" data-loop="8" data-idx="2" data-step="0.01" data-min="0" data-max="0.5">
+                  <td>Loop2</td>
+                  <td>Brake dist <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.250" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="17" data-loop="8" data-idx="3" data-step="1" data-min="1" data-max="4">
+                  <td>Loop2</td>
+                  <td>Laps</td>
+                  <td><input class="pid-input" type="text" value="4.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="5"><td colspan="4">07 // YAW PID</td></tr>
+                <tr class="pid-row" data-slot="10" data-loop="5" data-idx="0" data-step="0.05" data-min="0" data-max="20">
+                  <td>Yaw</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="2.500" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="6"><td colspan="4">08 // YAW RATE PID</td></tr>
+                <tr class="pid-row" data-slot="11" data-loop="6" data-idx="0" data-step="0.05" data-min="0" data-max="20">
+                  <td>Yaw Rate</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="4.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="7"><td colspan="4">09 // LINE FOLLOW PID</td></tr>
+                <tr class="pid-row" data-slot="12" data-loop="7" data-idx="0" data-step="0.05" data-min="0" data-max="20">
+                  <td>Line</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="2.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="13" data-loop="7" data-idx="1" data-step="0.01" data-min="0" data-max="20">
+                  <td>Line</td>
+                  <td>Kd</td>
+                  <td><input class="pid-input" type="text" value="0.150" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="9"><td colspan="4">10 // REPLAY</td></tr>
+                <tr class="pid-row" data-slot="18" data-loop="9" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Replay</td>
+                  <td>Speed <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.240" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="19" data-loop="9" data-idx="1" data-step="0.01" data-min="0.1" data-max="0.35">
+                  <td>Replay</td>
+                  <td>Lookahead <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.180" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="20" data-loop="9" data-idx="2" data-step="0.01" data-min="0.05" data-max="0.5">
+                  <td>Replay</td>
+                  <td>Brake dist <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.250" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="10"><td colspan="4">11 // REMOTE</td></tr>
+                <tr class="pid-row" data-slot="21" data-loop="10" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Remote</td>
+                  <td>RMax Speed <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.300" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="22" data-loop="10" data-idx="1" data-step="0.1" data-min="0.5" data-max="3">
+                  <td>Remote</td>
+                  <td>Max turn <span class="param-unit">rad/s</span></td>
+                  <td><input class="pid-input" type="text" value="2.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="23" data-loop="10" data-idx="2" data-step="0.1" data-min="0.2" data-max="5">
+                  <td>Remote</td>
+                  <td>Timeout <span class="param-unit">s</span></td>
+                  <td><input class="pid-input" type="text" value="0.500" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-group-row" data-group-hdr="11"><td colspan="4">12 // VEHICLE</td></tr>
+                <tr class="pid-row" data-slot="24" data-loop="11" data-idx="0" data-step="0.1" data-min="20" data-max="200">
+                  <td>Vehicle</td>
+                  <td>Left Diameter <span class="param-unit">mm</span></td>
+                  <td><input class="pid-input" type="text" value="48.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="25" data-loop="11" data-idx="1" data-step="0.1" data-min="20" data-max="200">
+                  <td>Vehicle</td>
+                  <td>Right Diameter <span class="param-unit">mm</span></td>
+                  <td><input class="pid-input" type="text" value="48.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="26" data-loop="11" data-idx="2" data-step="0.1" data-min="50" data-max="500">
+                  <td>Vehicle</td>
+                  <td>Wheel Track <span class="param-unit">mm</span></td>
+                  <td><input class="pid-input" type="text" value="150.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="27" data-loop="11" data-idx="3" data-step="1" data-min="1" data-max="60000">
+                  <td>Vehicle</td>
+                  <td>Left Counts <span class="param-unit">counts/rev</span></td>
+                  <td><input class="pid-input" type="text" value="1061.268" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="28" data-loop="11" data-idx="4" data-step="1" data-min="1" data-max="60000">
+                  <td>Vehicle</td>
+                  <td>Right Counts <span class="param-unit">counts/rev</span></td>
+                  <td><input class="pid-input" type="text" value="1061.268" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-group-row" data-group-hdr="12"><td colspan="4">13 // FILTERS / COMPLEMENTARY</td></tr>
+                <tr class="pid-row" data-slot="29" data-loop="12" data-idx="0" data-step="10" data-min="10" data-max="5000">
+                  <td>Complementary</td>
+                  <td>Tau <span class="param-unit">ms</span></td>
+                  <td><input class="pid-input" type="text" value="500.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-group-row" data-group-hdr="13"><td colspan="4">14 // FILTERS / LOWPASS</td></tr>
+                <tr class="pid-row" data-slot="30" data-loop="13" data-idx="0" data-step="1" data-min="1" data-max="1000">
+                  <td>LowPass</td>
+                  <td>Speed Tau <span class="param-unit">ms</span></td>
+                  <td><input class="pid-input" type="text" value="50.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="31" data-loop="13" data-idx="1" data-step="1" data-min="1" data-max="100">
+                  <td>LowPass</td>
+                  <td>Pitch D Tau <span class="param-unit">ms</span></td>
+                  <td><input class="pid-input" type="text" value="5.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-group-row" data-group-hdr="14"><td colspan="4">15 // FILTERS / KALMAN</td></tr>
+                <tr class="pid-row" data-slot="32" data-loop="14" data-idx="0" data-step="0.1" data-min="0.001" data-max="1000">
+                  <td>Kalman</td>
+                  <td>Q Angle <span class="param-unit">x1e-5</span></td>
+                  <td><input class="pid-input" type="text" value="1.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="33" data-loop="14" data-idx="1" data-step="0.1" data-min="0.001" data-max="1000">
+                  <td>Kalman</td>
+                  <td>Q Bias <span class="param-unit">x1e-7</span></td>
+                  <td><input class="pid-input" type="text" value="1.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="34" data-loop="14" data-idx="2" data-step="0.1" data-min="0.001" data-max="1000">
+                  <td>Kalman</td>
+                  <td>R Angle <span class="param-unit">x1e-3</span></td>
+                  <td><input class="pid-input" type="text" value="1.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-group-row" data-group-hdr="15"><td colspan="4">16 // FILTERS / MAHONY</td></tr>
+                <tr class="pid-row" data-slot="35" data-loop="15" data-idx="0" data-step="0.1" data-min="0" data-max="20">
+                  <td>Mahony</td>
+                  <td>Kp <span class="param-unit">1/s</span></td>
+                  <td><input class="pid-input" type="text" value="2.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="36" data-loop="15" data-idx="1" data-step="0.01" data-min="0" data-max="5">
+                  <td>Mahony</td>
+                  <td>Ki <span class="param-unit">1/s2</span></td>
+                  <td><input class="pid-input" type="text" value="0.050" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-group-row" data-group-hdr="16"><td colspan="4">17 // FILTERS / REFERENCE</td></tr>
+                <tr class="pid-row" data-slot="37" data-loop="16" data-idx="0" data-step="0.1" data-min="0" data-max="50">
+                  <td>Reference</td>
+                  <td>Full Error <span class="param-unit">%</span></td>
+                  <td><input class="pid-input" type="text" value="2.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="38" data-loop="16" data-idx="1" data-step="0.1" data-min="0.1" data-max="50">
+                  <td>Reference</td>
+                  <td>Max Error <span class="param-unit">%</span></td>
+                  <td><input class="pid-input" type="text" value="10.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="console-feedback">Filters: stop all modes before editing. Reference requires Full Error &lt; Max Error. Kalman and Mahony remain parallel estimates; use Save Params to retain changes.</div>
+            <div class="console-feedback">Vehicle: stop all modes before editing. Changes reset odometry; clear and re-record old paths, including paths stored in Flash.</div>
+          </div>
+        </div>
+
+
+        <div class="panel">
+          <div class="panel-hd">
+            <span class="panel-title">[03] SYSTEM // LINK</span>
+          </div>
+          <div class="panel-bd">
+            <div class="kv-grid">
+              <span class="kv-k">RX OLED PAGES</span><span id="rxPagesVal" class="kv-v">0</span>
+              <span class="kv-k">TX KEY FRAMES</span><span id="txKeysVal" class="kv-v">0</span>
+              <span class="kv-k">ESTIMATOR</span><span id="estimatorStateVal" class="kv-v">STANDBY</span>
+              <span class="kv-k">BALANCE</span><span id="balanceSysVal" class="kv-v">STOPPED</span>
+              <span class="kv-k">ANCHOR</span><span id="posHoldStateVal" class="kv-v">IDLE</span>
+              <span class="kv-k">STEERING</span><span id="steeringStateVal" class="kv-v">IDLE</span>
+              <span class="kv-k">MODE</span><span id="modeState" class="kv-v">—</span>
+              <span class="kv-k">PATH</span><span id="pathState" class="kv-v">—</span>
+              <span id="tasksRowKey" class="kv-k kv-link" title="Click to inspect registered tasks">TASKS &#9656;</span><span id="tasksCountVal" class="kv-v kv-link" title="Click to inspect registered tasks">-- / 15</span>
+            </div>
+            <div class="ctrl-row">
+              <button id="cmdStartBtn" disabled>START</button>
+              <button id="cmdStopBtn" disabled>STOP</button>
+              <button id="cmdCalibBtn" disabled>CALIBRATE</button>
+            </div>
+            <div id="commandStatus" class="console-feedback" role="status"></div>
+            <div class="console-feedback" aria-live="polite">
+              <strong id="reporterState">ERRORS: —</strong>
+              <div id="reporterReason"></div>
+              <div id="reporterAction"></div>
+              <div id="reporterSnapshot"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+
+    <section class="right-col">
+
+      <div class="panel">
+        <div class="panel-hd">
+          <span class="panel-title">[04] INIT // STATUS</span>
+          <span id="balanceStateTag" class="state-tag">STOPPED</span>
+        </div>
+        <div class="panel-bd">
+          <div class="hw-grid">
+            <div class="hw-cell" data-hw="0"><span class="hw-name">OLED</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div id="mpuHwCell" class="hw-cell" data-hw="1" title="Click to open MPU6050 Inspector"><span class="hw-name">MPU6050</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="2"><span class="hw-name">Motor Left</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="3"><span class="hw-name">Motor Right</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="4"><span class="hw-name">Encoder Left</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="5"><span class="hw-name">Encoder Right</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="6"><span class="hw-name">Key 1</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="7"><span class="hw-name">Key 2</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="8"><span class="hw-name">Key 3</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="9"><span class="hw-name">Key 4</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div id="greyscaleHwCell" class="hw-cell hw-cell-wide clickable" data-hw="10" title="Click to open Greyscale Inspector"><span class="hw-name">Greyscale (8-CH)</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+          </div>
+          <div class="hw-subrow">
+            <div class="board-leds">
+              <span class="board-led-item"><span id="led1Sq" class="led-sq"></span>LED 1</span>
+              <span class="board-led-item"><span id="led2Sq" class="led-sq"></span>LED 2</span>
+              <span class="board-led-item"><span id="indLed" class="led-sq"></span>IND</span>
+              <span class="board-led-item"><span id="outEnLed" class="led-sq"></span>OUT</span>
+            </div>
+            <span id="hwSummary" class="panel-meta">INIT: --/11</span>
+          </div>
+        </div>
+      </div>
+
+
+      <div class="panel">
+        <div class="panel-hd">
+          <span class="panel-title">[05] 3D ATTITUDE // VIEW</span>
+          <span class="panel-meta">PITCH / ROLL / YAW</span>
+        </div>
+        <div class="panel-bd">
+          <div class="hud-canvas-box">
+            <canvas id="attitude3d"></canvas>
+          </div>
+        </div>
+      </div>
+
+
+      <div class="panel">
+        <div class="panel-hd">
+          <span class="panel-title">[06] OLED MIRROR // INPUT</span>
+          <div class="panel-tools">
+            <select id="colorSelect" title="OLED Color">
+              <option value="#ff8c00" selected>AMBER</option>
+              <option value="#38bdf8">CYAN</option>
+              <option value="#f8fafc">WHITE</option>
+              <option value="#32d74b">GREEN</option>
+            </select>
+            <button id="syncBtn" disabled>SYNC</button>
+            <button id="clearBtn">CLR</button>
+          </div>
+        </div>
+        <div class="oled-panel-bd">
+          <div class="oled-module">
+            <canvas id="oled" width="128" height="64"></canvas>
+          </div>
+          <div class="keys">
+            <button class="key-btn" data-key="1" disabled>
+              <span class="key-name">KEY1</span>
+              <span class="key-hint">↓ / S</span>
+            </button>
+            <button class="key-btn" data-key="2" disabled>
+              <span class="key-name">KEY2</span>
+              <span class="key-hint">↑ / W</span>
+            </button>
+            <button class="key-btn" data-key="3" disabled>
+              <span class="key-name">KEY3</span>
+              <span class="key-hint">Ent / Spc</span>
+            </button>
+            <button class="key-btn" data-key="4" disabled>
+              <span class="key-name">KEY4</span>
+              <span class="key-hint">Esc / Bksp</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span id="statsText">LINK: IDLE &middot; PROTO: 0xAA55 &middot; RX: 0 PAGES &middot; TX: 0 KEYS</span>
+    <span>KEYS: [↓/S]=KEY1 [↑/W]=KEY2 [ENT/SPC]=KEY3 [ESC/BKSP]=KEY4</span>
+  </footer>
+
+
+  <div id="mpuModal" class="modal-backdrop">
+    <div class="modal-win">
+      <div class="panel-hd">
+        <span class="panel-title">[MPU6050] SENSOR // ATTITUDE INSPECTOR</span>
+        <button id="mpuModalClose" class="btn-danger">X</button>
+      </div>
+      <div class="modal-bd">
+        <div class="hud-wrap modal-hud">
+          <div class="hud-canvas-box">
+            <canvas id="attitude"></canvas>
+          </div>
+          <div class="kv-grid">
+            <span class="kv-k">I2C BUS</span><span class="kv-v">I2C2 @ 0x68</span>
+            <span class="kv-k">WHO_AM_I</span><span id="mpuIdVal" class="kv-v">--</span>
+            <span class="kv-k">STATUS</span><span id="mpuDiagVal" class="kv-v">--</span>
+            <span class="kv-k">CALIBRATION</span><span id="calStateVal" class="kv-v">--</span>
+            <span class="kv-k">PITCH</span><span id="pitchVal" class="kv-v">0.00°</span>
+            <span class="kv-k">ROLL</span><span id="rollVal" class="kv-v">0.00°</span>
+            <span class="kv-k">PITCH RATE</span><span id="rateVal" class="kv-v">0.0°/s</span>
+            <span class="kv-k">TARGET PITCH</span><span id="targetPitchVal" class="kv-v">0.00°</span>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span>START WINDOW: ±5° &middot; FAULT LIMIT: ±30°</span>
+          <span>PRESS ESC OR CLICK OUTSIDE TO CLOSE</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <div id="greyscaleModal" class="modal-backdrop">
+    <div class="modal-win modal-win-wide">
+      <div class="panel-hd">
+        <span class="panel-title">[GREYSCALE] 8-CH LINE // INSPECTOR</span>
+        <button id="greyscaleModalClose" class="btn-danger">X</button>
+      </div>
+      <div class="modal-bd">
+        <div id="gsBars" class="gs-bars"></div>
+        <div class="gs-meta">
+          <div class="kv-grid">
+            <span class="kv-k">I2C BUS</span><span id="gsBusVal" class="kv-v">SOFT PF8/PC0 @ 0x4C</span>
+            <span class="kv-k">STATE</span><span id="gsStateVal" class="kv-v">OFFLINE</span>
+            <span class="kv-k">FW VERSION</span><span id="gsVerVal" class="kv-v">--</span>
+          </div>
+          <div class="kv-grid">
+            <span class="kv-k">NORMALIZE</span><span id="gsNormVal" class="kv-v">--</span>
+            <span class="kv-k">DIGITAL</span><span id="gsDigVal" class="kv-v">--</span>
+            <span class="kv-k">ERR CODE</span><span id="gsErrVal" class="kv-v">--</span>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span>ANALOG: 0-255 &middot; DIGITAL: BLK=0 (LINE) / WHT=1 (BG)</span>
+          <span>PRESS ESC OR CLICK OUTSIDE TO CLOSE</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <div id="tasksModal" class="modal-backdrop">
+    <div class="modal-win modal-win-wide">
+      <div class="panel-hd">
+        <span class="panel-title">[SCHEDULER] ACTIVE TASKS // INSPECTOR</span>
+        <button id="tasksModalClose" class="btn-danger">X</button>
+      </div>
+      <div class="modal-bd">
+        <div class="tasks-wrap">
+          <table class="pid-table tasks-table">
+            <thead>
+              <tr>
+                <th>TASK FUNCTION</th>
+                <th>PERIOD</th>
+                <th>MAX RUN</th>
+                <th>MAX LATE</th>
+                <th>MISSED</th>
+                <th>RUNS</th>
+              </tr>
+            </thead>
+            <tbody id="tasksTableBody">
+              <tr><td colspan="6" class="tasks-empty">OFFLINE (AWAITING 0x06 FRAME)</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="modal-foot">
+          <span id="tasksModalSummary">ACTIVE: -- / 15</span>
+          <span id="tasksTiming"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <div id="remoteModal" class="modal-backdrop">
+    <div class="modal-win modal-win-wide">
+      <div class="panel-hd">
+        <span class="panel-title">[REMOTE] DUAL JOYSTICK // MODE V</span>
+        <button id="remoteModalClose" class="btn-danger">X</button>
+      </div>
+      <div class="modal-bd">
+        <div class="pad-grid">
+          <div class="stick-col">
+            <span class="stick-lbl">THROTTLE (FWD / REV)</span>
+            <div id="leftStickPad" class="stick-pad stick-v">
+              <div class="stick-rail-v"></div>
+              <div class="stick-mid-h"></div>
+              <div id="leftStickKnob" class="stick-knob"></div>
+            </div>
+            <span id="padThrVal" class="stick-val">+0%</span>
+          </div>
+
+          <div class="pad-center">
+            <button id="padHornBtn" class="btn-accent">HORN</button>
+            <div class="pad-hint">W / S : DRIVE</div>
+            <div class="pad-hint">A / D : TURN</div>
+            <div class="pad-hint">SPC : HORN</div>
+            <div id="padSource" class="pad-hint" role="status"></div>
+          </div>
+
+          <div class="stick-col">
+            <span class="stick-lbl">STEERING (LEFT / RIGHT)</span>
+            <div id="rightStickPad" class="stick-pad stick-h">
+              <div class="stick-rail-h"></div>
+              <div class="stick-mid-v"></div>
+              <div id="rightStickKnob" class="stick-knob"></div>
+            </div>
+            <span id="padTurnVal" class="stick-val">+0%</span>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <span>PROTO: 0x15 @ 10Hz &middot; RELEASE TO AUTO-ANCHOR</span>
+          <span>PRESS ESC OR CLICK OUTSIDE TO CLOSE</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="js/protocol.js"></script>
+  <script defer src="js/oled.js"></script>
+  <script defer src="js/scope.js"></script>
+  <script defer src="js/attitude.js"></script>
+  <script defer src="js/greyscale.js"></script>
+  <script defer src="js/gamepad.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>

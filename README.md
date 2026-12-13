@@ -22,6 +22,10 @@ The firmware is organized into **Board, Device, System, Control, Menu, Algorithm
 
 **Current status:** The main software flows for all five modes are implemented. Hardware integration, controller tuning, timing, positioning accuracy, and repeatability remain to be verified on the physical vehicle.
 
+<p align="center">
+  <img src="Console/question.png" alt="Balance car project task overview" width="90%">
+</p>
+
 ## Module Details
 
 <details>
@@ -1261,6 +1265,92 @@ Later reports preserve the original cause; the first available snapshot may be a
 
 </details>
 
+## Web Console
+
+<details>
+<summary><strong>Web Console (Browser-Based Debugging)</strong></summary>
+
+<p align="center">
+  <img src="Console/example.png" alt="Web Console debugging dashboard example" width="90%">
+</p>
+
+Location: `Console/` — entry point: [Console/index.html](Console/index.html)
+
+A browser-based serial debugging interface for the balance car. It combines live waveforms, parameter editing, sensor inspection, OLED mirroring, fault information, and Mode V remote control in one dashboard. The frontend uses HTML, CSS, and JavaScript and communicates with the firmware through the Web Serial API; no dedicated desktop application or application backend is required.
+
+### Connection and Launch
+
+Use a desktop browser with Web Serial support. The interface checks for `navigator.serial` and displays a Chrome/Edge desktop prompt when the API is unavailable. The browser must allow access to the selected serial device.
+
+Serve the project locally, for example by running the following command from the project root with Python installed:
+
+```sh
+python -m http.server 8000 --directory Console
+```
+
+Open `http://localhost:8000/`, choose the connection type, and press **CONNECT** to select the device.
+
+| Connection | Firmware interface | Current configuration |
+| --- | --- | --- |
+| **USB** | USB-to-UART adapter connected to USART1: PA9 TX, PA10 RX. Cross TX/RX between the adapter and MCU and connect GND. | **460800 baud, 8 data bits, no parity, 1 stop bit (8N1)**. The selected browser baud rate must match the firmware. |
+| **Bluetooth (SPP)** | Bluetooth serial module connected to USART2: PA2 TX, PA3 RX. Pair the SPP device with the computer before selecting it. | Module-to-MCU UART: **9600 baud, 8N1**. The frontend selects the SPP service and uses a fixed 9600 setting. |
+
+The USB option refers to a serial adapter connection; the current firmware does not implement native USB CDC. Bluetooth uses **Serial Port Profile (SPP)** rather than BLE GATT. The Bluetooth module's UART settings must match USART2. Its lower bandwidth results in slower status updates than the wired connection.
+
+After connection, wait for fresh device status and parameter values. An open serial port alone does not confirm that compatible firmware is responding. **SYNC** requests another synchronization of display/configuration data. Another serial application must release the same port before the console can open it.
+
+### Debugging Features
+
+| Panel / feature | Purpose |
+| --- | --- |
+| **Waveform** | Plot pitch, filter estimates, speed, accumulated position, motor duty, yaw, angular rates, and normalized line position. Select a group, toggle channels through the legend, freeze plotting, or clear the plot. |
+| **Filter comparison** | Compare raw pitch, adaptive complementary pitch, Kalman pitch, and Mahony pitch. These are observation channels; the main balance estimate still comes from the complementary path. |
+| **REC / CSV** | Record received telemetry in browser memory and export it as CSV for later analysis. Recording stops at the current 90,000-sample limit. Export data before closing or reloading the page. |
+| **Editor** | View and edit shared position, speed, pitch/midpoint, steering, line-following, route, replay, remote, vehicle, and filter parameters. Group filtering narrows the visible entries. |
+| **System diagnostics** | Inspect selected mode, task progress, path/storage state, link freshness, and Reporter error information with available snapshots. |
+| **Initialization status** | Inspect the hardware initialization flags supplied by Board. These flags are not continuous hardware health checks. |
+| **Attitude inspection** | View the vehicle orientation and inspect IMU/attitude values through the attitude displays. |
+| **Greyscale inspection** | Inspect all eight channels, the digital mask, sensor information, and sample validity. |
+| **Scheduler inspection** | Inspect registered task periods, execution counts, missed periods, maximum execution time/lateness, sample age, output timing, and UART diagnostic counters. |
+| **OLED mirror and keys** | View the firmware's OLED framebuffer and send virtual key presses through the existing menu. |
+| **Operation controls** | Request start, stop, or calibration for the selected mode through the same Car entry points used by the OLED interface. |
+| **Mode V PAD** | Drive with two on-screen sticks or WASD/arrow keys; Space requests the horn. PAD is available only in Mode V. |
+
+Waveform **REC** records telemetry on the computer. It is separate from Mode IV **Record**, which records a physical route in the vehicle firmware.
+
+### Parameter Editing and Flash Storage
+
+Parameter changes have three distinct stages:
+
+| Stage | Behavior |
+| --- | --- |
+| **Edit** | Changing an input or its step buttons creates a local draft. The vehicle continues using its current value. |
+| **APPLY** | Send drafts in the visible parameter groups to the firmware. Pressing Enter in an input applies that row. The console waits for a result and displays the effective device value or rejection. |
+| **SAVE** | Save the already applied parameter set to vehicle Flash while the vehicle is stopped/inactive. Unapplied browser drafts are not saved. |
+
+RAM-only, unsaved, and saved indications reflect the firmware's parameter storage state. Vehicle geometry and filter changes are blocked while the vehicle is busy. A changed wheel scale resets odometry; recorded routes should be recorded again after changing that calibration.
+
+The **FILTER** waveform group compares estimates; it does not switch the balance controller between complementary, Kalman, and Mahony filters. PID feedback direction, filter delay, and useful tuning values still require verification on the physical vehicle.
+
+### Suggested Debugging Workflow
+
+1. Connect the serial adapter or paired SPP device, open the console, and select the matching connection settings.
+2. Press **CONNECT** and wait for fresh hardware, telemetry, and parameter data. Use **SYNC** if another synchronization is needed.
+3. Inspect initialization results, attitude validity, greyscale data, and Errors before starting motion. Run calibration while stopped and keep the vehicle still until it completes.
+4. Select the required mode through the OLED or mirrored menu keys. Use the mode's normal preparation/start sequence; route/replay readiness remains controlled by the firmware.
+5. Observe the relevant waveform group. Change a small set of parameters and **APPLY**, then inspect the confirmed values and resulting behavior. Stop before editing vehicle geometry or filter configuration.
+6. Use **REC** and **CSV** to retain telemetry for comparison. Stop the vehicle, then **SAVE** the applied parameter set when satisfied.
+
+### Remote Control and Stop Behavior
+
+The Mode V PAD sends normalized throttle/turn input periodically. Closing the pad or losing page focus requests neutral input; the firmware also applies its own command timeout and settles into position hold after stopping. The actual response depends on serial delivery and the vehicle's control state.
+
+**CUT OUTPUT** sends the firmware's serial stop command, as does the normal stop control. It is a communication-based stop request, not an independent hardware emergency stop. Disconnection or a blocked link can prevent delivery. The firmware's TIM6 output guard and independent watchdog remain separate protections.
+
+Reporter information shown in the console is a RAM diagnostic record. Stopping does not itself clear that record, and a reset does not preserve it. The frontend provides visibility into the firmware state; physical balance, route accuracy, communication timing, and remote behavior remain subject to hardware testing.
+
+</details>
+
 ## Error Reference
 
 <details>
@@ -1274,9 +1364,9 @@ The tables below list all 74 defined nonzero Reporter errors. Meaning and action
 
 | Prefix | Meaning |
 | --- | --- |
-| `ERR` | An operation or control error. |
-| `INV` | Invalid input, configuration, data, or state. |
-| `EXC` | An exceptional condition detected by a module. |
+| `ERR (Error)` | An operation or control error. |
+| `INV (Invalid)` | Invalid input, configuration, data, or state. |
+| `EXC (Exception)` | An exceptional condition detected by a module. |
 
 Prefixes describe the condition type, not a severity ranking. `ERR_NONE` (`0`) means no error. Unknown source/code combinations use the display fallback `EXC_SYS_UNKNOWN`; this is not a separately assigned numeric error code.
 
