@@ -1528,3 +1528,11 @@ Source: `reporterSystem`
 Suggested actions are troubleshooting guidance. The reporting module owns the actual stop/recovery behavior; Reporter itself records and presents the fault. In particular, `ERR_BAL_STOP` means the normal motor-stop operation failed, so its action is **Cut motor power**.
 
 </details>
+
+## License
+
+Original software and project documentation authored by JZWSBDEM are licensed under the [MIT License](LICENSE), copyright 2026 JZWSBDEM.
+
+Third-party dependencies in `Drivers/` retain their existing licenses and copyright notices. Vendor-generated code, startup files, and other third-party content retain their original terms; the project license does not replace them.
+
+PCB and Solidworks hardware/mechanical design materials are excluded from the project MIT license. Rights to those materials remain with their respective rights holders; this repository does not grant additional permissions for them. The core board references the open-source PCB [STM32F407ZGT6](https://oshwhub.com/lyh6767/STM32F407ZGT6-ZET6_V2_2).
