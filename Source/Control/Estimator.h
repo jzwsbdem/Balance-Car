@@ -23,6 +23,7 @@ uint8_t EstimatorInit();
 OdometryConfig EstimatorGetConfig();
 
 uint8_t EstimatorSetConfig(const OdometryConfig* next);
+uint8_t EstimatorSetPitchSource(PitchSource source);
 uint8_t EstimatorRecover();
 uint8_t EstimatorCheckReady();
 void EstimatorResetOdometry();

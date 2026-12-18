@@ -28,7 +28,7 @@ static const I2CBus trackI2C =
     .sclPin = TRACK_SCL_Pin,
     .sdaPort = TRACK_SDA_GPIO_Port,
     .sdaPin = TRACK_SDA_Pin,
-    .delayUs = 5
+    .delayUs = 10
 };
 Greyscale greyscale = { .bus = &trackI2C, .address = 0x4C };
 #pragma endregion
@@ -66,7 +66,7 @@ const Motor motorRight =
     .in1Pin = MOTOR_B_IN1_Pin,
     .in2Port = MOTOR_B_IN2_GPIO_Port,
     .in2Pin = MOTOR_B_IN2_Pin,
-    .isDirInverted = 0
+    .isDirInverted = 1
 };
 #pragma endregion
 

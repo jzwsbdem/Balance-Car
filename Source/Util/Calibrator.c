@@ -9,7 +9,7 @@
 static CalibratorData calibration;
 static uint32_t startTick;
 
-#define CALIBRATOR_TIMEOUT_MS 5000U
+#define CALIBRATOR_TIMEOUT_MS 10000U
 
 uint8_t CalibratorStart()
 {
@@ -43,7 +43,7 @@ const CalibratorData* CalibratorGet()
         ReporterSet(reporterCalibrator, EXC_CAL_ABORT);
         calibration.state = calibratorFault;
     }
-    else if (calibration.isCalibrated)
+    else if (calibration.isCalibrated && AttitudeGet()->isValid)
         calibration.state = calibratorDone;
     else if (calibration.elapsedMs >= CALIBRATOR_TIMEOUT_MS)
     {

@@ -102,9 +102,16 @@ uint8_t I2CBusWriteArray(const I2CBus* bus, uint8_t address, uint8_t reg, const 
 
 uint8_t I2CBusReadArray(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t* buffer, uint16_t length)
 {
+    return I2CBusReadArrayTrace(bus, address, reg, buffer, length, NULL);
+}
+
+uint8_t I2CBusReadArrayTrace(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t* buffer, uint16_t length, uint8_t* stage)
+{
     uint16_t i;
     uint8_t isSuccess;
 
+    if (stage)
+        *stage = 0;
     if (!bus || address > 0x7FU || !buffer || length == 0)
         return 0;
 
@@ -117,17 +124,27 @@ uint8_t I2CBusReadArray(const I2CBus* bus, uint8_t address, uint8_t reg, uint8_t
 
     I2CBusSoftStart(bus);
     isSuccess = I2CBusSoftSendByte(bus, (uint8_t)(address << 1));
+    if (stage)
+        *stage = 1;
     if (isSuccess)
+    {
+        if (stage)
+            *stage = 2;
         isSuccess = I2CBusSoftSendByte(bus, reg);
+    }
 
     if (isSuccess)
     {
+        if (stage)
+            *stage = 3;
         I2CBusSoftStart(bus);
         isSuccess = I2CBusSoftSendByte(bus, (uint8_t)((address << 1) | 0x01U));
     }
 
     if (isSuccess)
     {
+        if (stage)
+            *stage = 4;
         for (i = 0; i < length; i++)
             buffer[i] = I2CBusSoftReceiveByte(bus, i + 1U < length);
     }

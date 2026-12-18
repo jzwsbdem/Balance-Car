@@ -1,5 +1,5 @@
 (() => {
-  const { Protocol, SerialLink, OLEDDisplay, WaveformScope, Attitude2DHUD, Attitude3DHUD, GreyscalePanel, RemotePad } = window.ConsoleApp;
+  const { Protocol, SerialLink, OLEDDisplay, LocalOLEDMenu, WaveformScope, Attitude2DHUD, Attitude3DHUD, GreyscalePanel, RemotePad } = window.ConsoleApp;
 
   const connectBtn = document.getElementById("connectBtn");
   const remotePadBtn = document.getElementById("remotePadBtn");
@@ -7,6 +7,12 @@
   const estopBtn = document.getElementById("estopBtn");
   const syncBtn = document.getElementById("syncBtn");
   const clearBtn = document.getElementById("clearBtn");
+  const oledPanelTitle = document.getElementById("oledPanelTitle");
+  const verifyOLEDButton = document.getElementById("verifyOLEDButton");
+  const alignOLEDButton = document.getElementById("alignOLEDButton");
+  const oledVerifyStatus = document.getElementById("oledVerifyStatus");
+  const attitudePreview = document.getElementById("attitudePreview");
+  const hardwarePreview = document.getElementById("hardwarePreview");
   const pidApplyBtn = document.getElementById("pidApplyBtn");
   const pidSaveBtn = document.getElementById("pidSaveBtn");
   const pidSaveStatus = document.getElementById("pidSaveStatus");
@@ -34,7 +40,12 @@
   const txKeysVal = document.getElementById("txKeysVal");
   const apiWarn = document.getElementById("apiWarn");
   const keyButtons = Array.from(document.querySelectorAll(".key-btn"));
-  const hwCells = Array.from(document.querySelectorAll(".hw-cell"));
+  const hwEntries = Array.from(document.querySelectorAll(".hw-cell"), (cell) => ({
+    cell,
+    bits: cell.dataset.hw.split(" ").map(Number),
+    labels: cell.dataset.hwLabels?.split(" "),
+  }));
+  const hwCount = hwEntries.reduce((count, { bits }) => count + bits.length, 0);
   const mpuHwCell = document.getElementById("mpuHwCell");
   const mpuModal = document.getElementById("mpuModal");
   const mpuModalClose = document.getElementById("mpuModalClose");
@@ -123,7 +134,6 @@
   let latestReport = null;
 
   function openMpuModal() {
-    if (!link.isConnected) return;
     mpuModal.classList.add("open");
     requestAnimationFrame(() => attitude2d.render());
   }
@@ -167,21 +177,21 @@
   }
 
   function resetHardwareUI() {
-    mpuHwCell.classList.remove("clickable");
-    closeMpuModal();
     isRemoteMode = false;
     remotePadBtn.disabled = true;
     closeRemoteModal();
     greyscalePanel.reset();
     resetTasksUI();
-    hwCells.forEach((cell) => {
+    hwEntries.forEach(({ cell }) => {
       cell.classList.remove("pass", "fail");
       cell.querySelector(".hw-txt").textContent = "--";
       cell.querySelector(".led-sq").className = "led-sq";
     });
-    hwSummary.textContent = `INIT: --/${hwCells.length}`;
+    hwSummary.textContent = `INIT: --/${hwCount}`;
     mpuIdVal.textContent = "--";
     mpuDiagVal.textContent = "--";
+    for (const value of [pitchVal, rollVal, rateVal, targetPitchVal]) value.textContent = "--";
+    attitude2d.setPitch(0);
     estimatorStateVal.textContent = "STANDBY";
     balanceSysVal.textContent = "—";
     posHoldStateVal.textContent = "IDLE";
@@ -196,22 +206,25 @@
 
   function updateHardwareUI(mask, mpuDiag, mpuWhoAmI) {
     let passCount = 0;
-    hwCells.forEach((cell) => {
-      const bit = Number(cell.dataset.hw);
-      const isInit = ((mask >> bit) & 1) !== 0;
+    hwEntries.forEach(({ cell, bits, labels }) => {
+      const failedBits = bits.filter((bit) => (mask & (1 << bit)) === 0);
+      const isInit = failedBits.length === 0;
+      let status = isInit ? "PASS" : "FAIL";
+      if (!isInit && labels) {
+        const failedLabels = failedBits.map((bit) => labels[bits.indexOf(bit)]);
+        status = `FAIL (${failedLabels.join(", ")})`;
+      }
       cell.classList.toggle("pass", isInit);
       cell.classList.toggle("fail", !isInit);
-      cell.querySelector(".hw-txt").textContent = isInit ? "PASS" : "FAIL";
+      cell.querySelector(".hw-txt").textContent = status;
       cell.querySelector(".led-sq").className = isInit ? "led-sq ok" : "led-sq err";
-      if (isInit) passCount++;
+      passCount += bits.length - failedBits.length;
     });
-    mpuHwCell.classList.add("clickable");
-
     const hex = "0x" + mpuWhoAmI.toString(16).toUpperCase().padStart(2, "0");
     const diagNames = ["OK", "NO_ACK", "ADDR_0x69", "BAD_ID", "CFG_ERR"];
     mpuIdVal.textContent = hex;
     mpuDiagVal.textContent = diagNames[mpuDiag] || String(mpuDiag);
-    hwSummary.textContent = `INIT: ${passCount}/${hwCells.length}`;
+    hwSummary.textContent = `INIT: ${passCount}/${hwCount}`;
   }
 
   function updateStats() {
@@ -222,6 +235,88 @@
   }
 
   const oled = new OLEDDisplay(document.getElementById("oled"), updateStats);
+  const oledMenu = new LocalOLEDMenu((slot) => {
+    const row = pidRows.find((item) => Number(item.dataset.slot) === slot);
+    if (!isPidReady || !row || !hasParameter(row)) return null;
+    return {
+      value: Number(row.dataset.deviceValue),
+      step: Number(row.dataset.step),
+      min: Number(row.dataset.min),
+      max: Number(row.dataset.max),
+    };
+  });
+  let oledCheckSequence = 0;
+  let pendingOLEDCheck = null;
+
+  function updateOLEDControls() {
+    const isMirror = transportSelect.value === "usb";
+    const isReady = isMirror ? oled.mirrorPages === 255 : oled.menu !== null;
+    verifyOLEDButton.disabled = !canWrite || !isReady || pendingOLEDCheck !== null;
+    alignOLEDButton.hidden = isMirror;
+    alignOLEDButton.disabled = isMirror || verifyOLEDButton.disabled;
+    clearBtn.disabled = !isMirror;
+    keyButtons.forEach((btn) => { btn.disabled = !link.isConnected || !canWrite || pendingOLEDCheck?.align === true; });
+  }
+
+  function showOLEDResult(message, isError = false) {
+    oledVerifyStatus.textContent = message;
+    oledVerifyStatus.title = message;
+    oledVerifyStatus.classList.toggle("error", isError);
+  }
+
+  function resetOLEDSession() {
+    if (pendingOLEDCheck) clearTimeout(pendingOLEDCheck.timer);
+    pendingOLEDCheck = null;
+    const isMirror = transportSelect.value === "usb";
+    oledPanelTitle.textContent = isMirror ? "[06] OLED MIRROR // INPUT" : "[06] OLED LOCAL // INPUT";
+    oledMenu.reset();
+    oled.showMenu(!isMirror && link.isConnected ? oledMenu.view() : null);
+    oled.resetMirror();
+    showOLEDResult("");
+  }
+
+  function finishOLEDRequest(id, message, isError = false) {
+    if (pendingOLEDCheck?.id !== id) return;
+    clearTimeout(pendingOLEDCheck.timer);
+    pendingOLEDCheck = null;
+    showOLEDResult(message, isError);
+    updateOLEDControls();
+  }
+
+  function finishOLEDCheck(id, differences) {
+    finishOLEDRequest(id, differences.length ? `OLED MISMATCH · ${differences.join(" · ")}` : "MATCH", differences.length > 0);
+  }
+
+  async function requestOLED(align) {
+    if ((align ? alignOLEDButton : verifyOLEDButton).disabled) return;
+    oledCheckSequence = oledCheckSequence % 255 + 1;
+    const id = oledCheckSequence;
+    const name = align ? "ALIGN" : "VERIFY";
+    const timeout = () => finishOLEDRequest(id, `${name} TIMEOUT · No reply`, true);
+    pendingOLEDCheck = {id, align, menu: oled.menu, timer: setTimeout(timeout, 3000)};
+    showOLEDResult(align ? "ALIGNING…" : "VERIFYING…");
+    updateOLEDControls();
+    try {
+      const payload = align ? [id, Protocol.MENU_ALIGN] : [id];
+      if (!await link.sendFrame(Protocol.FRAME_MENU_REQUEST, payload)) finishOLEDRequest(id, `${name} NOT SENT`, true);
+    } catch {
+      finishOLEDRequest(id, `${name} NOT SENT`, true);
+    }
+  }
+
+  function alignOLED(id, menu) {
+    if (menu.kind === 2 || menu.isEditing) {
+      finishOLEDRequest(id, menu.kind === 2 ? "EXIT CAR POPUP FIRST" : "EXIT CAR EDITING FIRST", true);
+      return;
+    }
+    if (!oledMenu.align(menu)) {
+      finishOLEDRequest(id, "ALIGN FAILED · Unknown menu", true);
+      return;
+    }
+    oled.showMenu(oledMenu.view());
+    finishOLEDRequest(id, "ALIGNED");
+  }
+
   const scope = new WaveformScope(document.getElementById("scope"), document.getElementById("scopeLegend"), scopeStatus);
   const attitude2d = new Attitude2DHUD(document.getElementById("attitude"));
   const attitude3d = new Attitude3DHUD(document.getElementById("attitude3d"));
@@ -344,13 +439,16 @@
     rateVal.textContent = `${pitchRateDeg.toFixed(1)}°/s`;
     targetPitchVal.textContent = `${targetPitchDeg.toFixed(2)}°`;
 
-    attitude3d.setAttitude(currentPitchDeg, rollDeg, yawDeg);
+    if (transportSelect.value !== "ble") {
+      attitude3d.setAttitude(currentPitchDeg, rollDeg, yawDeg);
+    }
     if (mpuModal.classList.contains("open")) {
       attitude2d.setPitch(currentPitchDeg);
     }
-    scope.pushSample({
+    const analysisSample = {
       t: versioned ? deviceElapsedMs / 1000 : (performance.now() - legacyTimeOrigin) / 1000,
       deviceTick, seq, missing,
+      flags, balState, ioFlags,
       mode: deviceStatus?.mode, phase: deviceStatus?.phase, error: deviceStatus?.error,
       lap: deviceStatus?.lap,
       targetPitchDeg,
@@ -371,31 +469,39 @@
       currentSpeed,
       leftSpeed,
       rightSpeed,
-      targetPos,
+      targetPos: isRemoteMode && !isPosHoldActive ? NaN : targetPos,
       currentPos,
       balanceDuty,
       yawDeg,
       yawRateDeg,
       steeringDuty,
       linePos
-    });
+    };
+    scope.pushSample(analysisSample);
+    autoPid.onTelemetry(analysisSample);
     updateRecordingButtons();
   }
 
   let isPidReady = false;
   let isApplying = false;
   let isSaving = false;
+  let parameterBytes = 0;
   const drafts = new Map();
+
+  function hasParameter(row) {
+    return (Number(row.dataset.slot) + 1) * 4 <= parameterBytes;
+  }
 
   function updateEditor() {
     const editable = canWrite && isPidReady;
     pidApplyBtn.disabled = !editable || isApplying || isSaving ||
-      !pidRows.some((row) => drafts.has(row) && !row.classList.contains("hidden"));
-    pidSaveBtn.disabled = !editable || isApplying || isSaving || drafts.size !== 0;
+      !pidRows.some((row) => hasParameter(row) && drafts.has(row) && !row.classList.contains("hidden"));
+    pidSaveBtn.disabled = !editable || isApplying || isSaving || pidRows.some(row => hasParameter(row) && drafts.has(row));
     pidSaveBtn.title = drafts.size ? "Apply local drafts first" : "Save applied parameters to Flash while stopped";
     for (const row of pidRows) {
-      row.querySelector(".pid-input").disabled = !editable || isSaving;
-      row.querySelectorAll(".step-btn").forEach((button) => { button.disabled = !editable || isSaving; });
+      const disabled = !editable || isSaving || !hasParameter(row);
+      row.querySelector(".pid-input").disabled = disabled;
+      row.querySelectorAll(".step-btn").forEach((button) => { button.disabled = disabled; });
     }
   }
 
@@ -409,12 +515,23 @@
 
   function handlePID(payload) {
     const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-    for (const row of pidRows)
-      showEffective(row, view.getFloat32(Number(row.dataset.slot) * 4, true));
-    if (!isPidReady) {
+    const needsRefresh = !isPidReady || parameterBytes !== payload.byteLength;
+    parameterBytes = payload.byteLength;
+    for (const row of pidRows) {
+      if (hasParameter(row)) {
+        showEffective(row, view.getFloat32(Number(row.dataset.slot) * 4, true));
+      } else {
+        delete row.dataset.deviceValue;
+        const input = row.querySelector(".pid-input");
+        input.title = "Not available in this firmware version";
+        if (!drafts.has(row)) input.value = "—";
+      }
+    }
+    if (needsRefresh) {
       isPidReady = true;
       updateEditor();
     }
+    if (link.isConnected && transportSelect.value === "ble") oled.showMenu(oledMenu.view());
   }
 
   function handleTasks(payload, len) {
@@ -469,9 +586,25 @@
       return;
     }
     if (type === Protocol.FRAME_OLED_PAGE && len === oled.width + 1) {
+      if (transportSelect.value === "ble") return;
       if (oled.updatePage(payload[0], payload.subarray(1))) {
         rxPages++;
+        updateOLEDControls();
       }
+      return;
+    }
+    if (type === Protocol.FRAME_MENU && transportSelect.value === "ble") {
+      const request = pendingOLEDCheck;
+      if (request && request.id === payload[0]) {
+        const menu = OLEDDisplay.readMenu(payload, request.align);
+        if (!menu) return;
+        if (request.align) alignOLED(request.id, menu);
+        else finishOLEDCheck(request.id, OLEDDisplay.menuDifferences(request.menu, menu));
+      }
+      return;
+    }
+    if (type === Protocol.FRAME_OLED_CHECK && transportSelect.value === "usb" && len === 1 + oled.pages * 4) {
+      if (pendingOLEDCheck?.id === payload[0]) finishOLEDCheck(payload[0], oled.mirrorDifferences(payload));
       return;
     }
     if (type === Protocol.FRAME_HARDWARE && len >= 2) {
@@ -481,7 +614,7 @@
       updateHardwareUI(mask, mpuDiag, mpuWhoAmI);
       return;
     }
-    if (type === Protocol.FRAME_PID_V2 && len === pidRows.length * 4) {
+    if (type === Protocol.FRAME_PID_V2 && (len === 39 * 4 || len === 40 * 4 || len === 41 * 4 || len === pidRows.length * 4)) {
       handlePID(payload);
       return;
     }
@@ -538,6 +671,8 @@
   }
 
   function resetDeviceSession(reason) {
+    parameterBytes = 0;
+    autoPid.setEnabled(false);
     commandSequence++;
     requests.reset(reason);
     scope.stopRecording();
@@ -553,6 +688,7 @@
     lastDeviceTick = null;
     deviceElapsedMs = 0;
     legacyTimeOrigin = performance.now();
+    resetOLEDSession();
     commandStatus.textContent = reason;
     updateEditor();
   }
@@ -576,7 +712,7 @@
     isFresh = fresh;
     const label = !link.isConnected ? "OFFLINE" : fresh
       ? (hasProtocol ? "DEVICE ONLINE" : "ONLINE · READ ONLY")
-      : lastTelemetryAt === null ? "PORT OPEN" : "DATA STALE";
+      : lastTelemetryAt === null ? (transportSelect.value === "ble" ? "BLE CONNECTED" : "PORT OPEN") : "DATA STALE";
     statusBadge.classList.toggle("connected", fresh);
     statusDot.className = fresh ? "led-sq on" : "led-sq err";
     if (statusText.textContent !== label) {
@@ -623,7 +759,7 @@
     cmdStartBtn.disabled = !canWrite || !state?.canStart;
     cmdCalibBtn.disabled = !canWrite || !state?.canCalibrate;
     remotePadBtn.disabled = !canWrite || !isRemoteMode;
-    keyButtons.forEach((btn) => { btn.disabled = !canWrite; });
+    updateOLEDControls();
     updateRecordingButtons();
   }
 
@@ -632,12 +768,12 @@
   function handleConnectionState(connected) {
     lastTelemetryAt = null;
     lastSyncAttemptAt = 0;
-    resetDeviceSession(connected ? "" : "Port disconnected");
+    resetDeviceSession(connected ? "" : "Device disconnected");
     connectBtn.textContent = connected ? "DISCONNECT" : "CONNECT";
     connectBtn.classList.toggle("btn-accent", !connected);
     connectBtn.classList.toggle("btn-danger", connected);
     transportSelect.disabled = connected;
-    baudSelect.disabled = connected || transportSelect.value === "bluetooth";
+    baudSelect.disabled = connected || transportSelect.value === "ble";
     syncBtn.disabled = !connected;
     estopBtn.disabled = !connected;
     cmdStopBtn.disabled = !connected;
@@ -648,26 +784,75 @@
 
   const link = new SerialLink(handleFrame, handleConnectionState);
   const requests = new window.ConsoleApp.CommandRequests(link);
+  const autoPid = new window.ConsoleApp.AutoPIDAnalysis(pidRows, () => ({
+    connected: link.isConnected,
+    fresh: canWrite && lastTelemetryAt !== null && performance.now() - lastTelemetryAt <= LINK_TIMEOUT_MS,
+    pidReady: isPidReady,
+    busy: isApplying || isSaving || drafts.size > 0,
+    deviceStatus
+  }), async command => {
+    if (!canWrite || !isPidReady || lastTelemetryAt === null || performance.now() - lastTelemetryAt > LINK_TIMEOUT_MS) throw new Error("Device unavailable");
+    if (isApplying || isSaving || drafts.size) throw new Error("Editor is busy or has local drafts");
+    if (![0, 2, 3, 5, 6, 7].includes(command.group)) throw new Error("Only PID groups can be adjusted");
+    const row = pidRows.find(row => Number(row.dataset.loop) === command.group && Number(row.dataset.idx) === command.index);
+    if (!row) throw new Error("Unknown parameter");
+    const before = Number(row.dataset.deviceValue);
+    const value = command.value;
+    if (!Number.isFinite(value) || !Number.isFinite(before) || value < Number(row.dataset.min) || value > Number(row.dataset.max)) throw new Error("Invalid parameter value");
+    if (Math.abs(before - command.expected) > 0.00001) throw new Error("Parameter changed since request");
+    const limit = Math.max(Math.abs(before) * 0.1, Math.min(Number(row.dataset.step), 0.01));
+    if (Math.abs(value - before) > limit + 0.000001) throw new Error("Adjustment exceeds the 10% step limit");
+    isApplying = true;
+    updateEditor();
+    try {
+      const result = await sendPID(row, value, "AUTO PID", command.reason);
+      showEffective(row, result.effective);
+      return {status: result.code === 0 ? "Confirmed" : "Rejected", code: result.code, effective: result.effective};
+    } finally {
+      isApplying = false;
+      updateEditor();
+    }
+  });
 
-  if (!SerialLink.isSupported()) {
-    apiWarn.style.display = "block";
-    connectBtn.disabled = true;
+
+  function updateTransportControls() {
+    const isBle = transportSelect.value === "ble";
+    const supported = SerialLink.isSupported(transportSelect.value);
+    baudSelect.disabled = link.isConnected || isBle;
+    attitudePreview.classList.toggle("unavailable", isBle);
+    hardwarePreview.classList.toggle("unavailable", isBle);
+    updateOLEDControls();
+    connectBtn.disabled = !link.isConnected && !supported;
+    apiWarn.style.display = supported ? "none" : "block";
+    apiWarn.textContent = isBle
+      ? "Web Bluetooth unavailable. Open the console in a supported desktop browser over localhost or HTTPS."
+      : "Web Serial unavailable. Open the console in a supported desktop browser.";
   }
 
+  updateTransportControls();
+
   async function sendKey(keyId) {
-    if (!canWrite) return;
+    if (!link.isConnected || !canWrite) return;
     try {
-      await link.sendFrame(Protocol.FRAME_KEY, [keyId]);
+      if (!await link.sendFrame(Protocol.FRAME_KEY, [keyId])) {
+        commandStatus.textContent = "Key not sent";
+        return;
+      }
+      if (link.isConnected && transportSelect.value === "ble") {
+        oledMenu.press(keyId);
+        oled.showMenu(oledMenu.view());
+      }
       txKeys++;
       updateStats();
     } catch (err) {
-      console.error("TX key failed:", err);
+      commandStatus.textContent = `Key not sent · ${err.message}`;
     }
   }
 
   async function requestSync() {
     try {
       await link.sendFrame(Protocol.FRAME_SYNC, [Protocol.VERSION]);
+      await link.sendFrame(Protocol.FRAME_SYNC, [Protocol.VERSION, Protocol.SYNC_PITCH_SOURCE | Protocol.SYNC_REMOTE_RAMP]);
     } catch (err) {
       commandStatus.textContent = "Sync could not be sent";
     }
@@ -708,13 +893,21 @@
     }
   }
 
-  async function sendPID(row, value) {
+  async function sendPID(row, value, source = "EDITOR", reason = "") {
     const buf = new ArrayBuffer(6);
     const view = new DataView(buf);
     view.setUint8(0, Number(row.dataset.loop));
     view.setUint8(1, Number(row.dataset.idx));
     view.setFloat32(2, value, true);
-    return requests.send(Protocol.FRAME_PID_SET_V2, new Uint8Array(buf));
+    const entry = autoPid.record(row, value, source, reason);
+    try {
+      const result = await requests.send(Protocol.FRAME_PID_SET_V2, new Uint8Array(buf));
+      autoPid.finish(entry, result);
+      return result;
+    } catch (error) {
+      autoPid.finish(entry, null, error);
+      throw error;
+    }
   }
 
   function clampRowValue(row, value) {
@@ -748,7 +941,7 @@
 
   async function applyDrafts(rows) {
     if (isApplying || !canWrite || !isPidReady) return;
-    const work = rows.filter((row) => drafts.has(row)).map((row) => [row, drafts.get(row)]);
+    const work = rows.filter((row) => hasParameter(row) && drafts.has(row)).map((row) => [row, drafts.get(row)]);
     if (!work.length) return;
     isApplying = true;
     updateEditor();
@@ -823,7 +1016,7 @@
 
   pidApplyBtn.addEventListener("click", () => applyDrafts(pidRows.filter((row) => !row.classList.contains("hidden"))));
 
-  pidSaveBtn.addEventListener("click", async () => {
+  async function saveParameters() {
     if (pidSaveBtn.disabled) return;
     isSaving = true;
     updateEditor();
@@ -837,7 +1030,9 @@
       isSaving = false;
       updateEditor();
     }
-  });
+  }
+
+  pidSaveBtn.addEventListener("click", saveParameters);
 
   cmdStartBtn.addEventListener("click", () => sendCommand(Protocol.CMD_START));
   cmdStopBtn.addEventListener("click", () => sendCommand(Protocol.CMD_STOP));
@@ -845,11 +1040,14 @@
   cmdCalibBtn.addEventListener("click", () => sendCommand(Protocol.CMD_CALIBRATE));
 
   transportSelect.addEventListener("change", () => {
-    baudSelect.disabled = transportSelect.value === "bluetooth";
+    resetOLEDSession();
+    updateTransportControls();
+    refreshConnection();
   });
 
   connectBtn.addEventListener("click", async () => {
     connectBtn.disabled = true;
+    transportSelect.disabled = true;
     try {
       if (link.isConnected) {
         await link.disconnect();
@@ -858,11 +1056,14 @@
         await requestSync();
       }
     } finally {
-      connectBtn.disabled = false;
+      transportSelect.disabled = link.isConnected;
+      updateTransportControls();
     }
   });
 
   syncBtn.addEventListener("click", requestSync);
+  verifyOLEDButton.addEventListener("click", () => requestOLED(false));
+  alignOLEDButton.addEventListener("click", () => requestOLED(true));
   clearBtn.addEventListener("click", () => oled.clear());
   colorSelect.addEventListener("change", () => oled.setColor(colorSelect.value));
 
@@ -965,9 +1166,10 @@
       return;
     }
     const keyId = shortcutMap[e.code];
-    if (!keyId || !canWrite || e.repeat) return;
-    e.preventDefault();
+    if (!keyId || e.repeat) return;
     const btn = keyButtons[keyId - 1];
+    if (btn.disabled) return;
+    e.preventDefault();
     btn.classList.add("active");
     setTimeout(() => btn.classList.remove("active"), 120);
     sendKey(keyId);
@@ -993,10 +1195,11 @@
 
   window.addEventListener("resize", () => {
     scope.render();
-    attitude3d.render();
+    if (transportSelect.value !== "ble") attitude3d.render();
     if (mpuModal.classList.contains("open")) attitude2d.render();
   });
 
+  resetOLEDSession();
   refreshConnection();
   updateStats();
   setInterval(() => {
@@ -1005,7 +1208,7 @@
     if (!isFresh || !hasProtocol) {
       lastSyncAttemptAt = performance.now();
       requestSync();
-    } else if (transportSelect.value === "bluetooth") {
+    } else if (transportSelect.value === "ble") {
       lastSyncAttemptAt = performance.now();
       link.sendFrame(Protocol.FRAME_KEEPALIVE).catch(() => {});
     }

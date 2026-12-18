@@ -81,7 +81,7 @@ static void PageRemoteReadStatus(MenuStatusData* status)
     else if (data->state == remoteWaiting)
         stateStr = "Balancing...";
     else if (data->state == remoteRunning)
-        stateStr = data->isPositionSet ? "Holding" : "Driving";
+        stateStr = data->isDriving ? "Driving" : "Balancing";
 
     if (data->isLinked)
         snprintf(linkText, sizeof(linkText), "%s %lu ms",
@@ -128,7 +128,7 @@ static const char* PageRemoteSubtitle(uint8_t index)
     const LogicRemoteData* data = LogicRemoteGet();
 
     if (index == 0U && data->state != remoteIdle)
-        return data->state == remoteWaiting ? "Balancing..." : (data->isPositionSet ? "Holding" : "Driving");
+        return data->state == remoteWaiting ? "Balancing..." : (data->isDriving ? "Driving" : "Balancing");
     return subtitles[index];
 }
 

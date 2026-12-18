@@ -10,7 +10,27 @@ typedef struct
 }
 MenuStatusData;
 
+#define MENU_DISPLAY_COLUMNS 21U
+#define MENU_DISPLAY_NO_SELECTION 0xFFU
+
+typedef enum
+{
+    menuDisplayList,
+    menuDisplayStatus,
+    menuDisplayPopup
+}
+MenuDisplayKind;
+
+typedef struct
+{
+    MenuDisplayKind kind;
+    uint8_t selected;
+    char lines[OLED_PAGES][MENU_DISPLAY_COLUMNS + 1U];
+}
+MenuDisplay;
+
 void MenuViewInit(const OLED* display);
+const MenuDisplay* MenuViewGetDisplay();
 void MenuViewResume();
 void MenuViewCaptureSource();
 void MenuViewCaptureTarget();

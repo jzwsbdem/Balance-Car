@@ -13,6 +13,14 @@ typedef struct
 }
 AttitudeInput;
 
+typedef enum
+{
+    pitchComplementary = 0,
+    pitchKalman,
+    pitchMahony
+}
+PitchSource;
+
 typedef struct
 {
     float accelX;
@@ -61,6 +69,8 @@ AttitudeFilterConfig;
 AttitudeFilterConfig AttitudeGetFilterConfig();
 uint8_t AttitudeValidateFilterConfig(const AttitudeFilterConfig* config);
 uint8_t AttitudeSetFilterConfig(const AttitudeFilterConfig* config);
+PitchSource AttitudeGetPitchSource();
+uint8_t AttitudeSetPitchSource(PitchSource source);
 void AttitudeInit();
 void AttitudeCalibrate();
 void AttitudeResetYaw();

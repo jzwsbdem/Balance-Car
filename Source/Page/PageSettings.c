@@ -54,8 +54,7 @@ static void PageSettingsSave()
 static const MenuItem balanceItems[] =
 {
     { "Pitch PID", pagePitchPID, NULL },
-    { "Speed PID", pageSpeedPID, NULL },
-    { "Save Params", pageCount, PageSettingsSave }
+    { "Speed PID", pageSpeedPID, NULL }
 };
 
 static const MenuItem holdItems[] =
@@ -226,7 +225,7 @@ const MenuPageConfig pageSettingsRemoteConfig =
 {
     .title = "Remote",
     .readParameter = PageSettingsReadParameter,
-    .count = 3,
+    .count = 5,
     .context = parameterRemote,
     .readValue = PageSettingsReadValue,
     .writeValue = PageSettingsWriteValue
@@ -271,7 +270,7 @@ const MenuPageConfig pageSettingsGlobalParametersConfig =
 {
     .title = "Parameters",
     .readParameter = PageSettingsReadParameter,
-    .count = 2,
+    .count = 4,
     .context = globalParameterContext,
     .readValue = PageSettingsReadValue,
     .writeValue = PageSettingsWriteValue
@@ -299,6 +298,11 @@ const MenuPageConfig pageSettingsPitchConfig =
 
 static const ParameterGroup* PageSettingsGetGroup(uint8_t context, uint8_t* index)
 {
+    if (context == parameterRemote && *index >= 3U)
+    {
+        *index -= 3U;
+        return EditorConfigGet(parameterRemoteRamp);
+    }
     if (context != globalParameterContext)
         return EditorConfigGet((ParameterGroupId)context);
 
@@ -310,6 +314,12 @@ static const ParameterGroup* PageSettingsGetGroup(uint8_t context, uint8_t* inde
         case 1:
             *index = 0;
             return EditorConfigGet(parameterHoldLimit);
+        case 2:
+            *index = 0;
+            return EditorConfigGet(parameterStartBoost);
+        case 3:
+            *index = 0;
+            return EditorConfigGet(parameterPitchSource);
         default:
             return NULL;
     }
@@ -335,6 +345,11 @@ static uint8_t PageSettingsReadValue(uint8_t context, uint8_t index, float* valu
 
 static uint8_t PageSettingsWriteValue(uint8_t context, uint8_t index, float value)
 {
+    if (context == globalParameterContext && index >= 2U && CarIsBusy())
+    {
+        MenuPopup("Stop all modes", index == 2U ? "Then edit boost" : "Then edit source", 1500);
+        return 0;
+    }
     if ((context == parameterVehicle || context >= parameterComplementary) && context < parameterGroupCount && CarIsBusy())
     {
         MenuPopup("Stop all modes", context == parameterVehicle ? "Then edit vehicle" : "Then edit filters", 1500);

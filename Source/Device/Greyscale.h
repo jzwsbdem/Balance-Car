@@ -8,6 +8,10 @@ typedef struct
     const I2CBus* bus;
     uint8_t address;
     uint8_t version;
+    uint8_t initLines;
+    uint8_t pingStage;
+    uint8_t pingReply;
+    uint8_t versionStage;
     uint8_t isNormalized;
     uint8_t isInitialized;
 }

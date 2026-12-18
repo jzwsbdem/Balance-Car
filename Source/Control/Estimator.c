@@ -107,6 +107,15 @@ uint8_t EstimatorSetConfig(const OdometryConfig* next)
     return 1;
 }
 
+uint8_t EstimatorSetPitchSource(PitchSource source)
+{
+    if (!isInitialized || CarIsBusy() || !AttitudeSetPitchSource(source))
+        return 0;
+
+    estimatorData.attitude = *AttitudeGet();
+    return 1;
+}
+
 void EstimatorResetOdometry()
 {
     if (!isInitialized)

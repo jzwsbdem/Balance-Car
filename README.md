@@ -14,9 +14,9 @@ The project combines MPU6050 attitude estimation, encoder-based odometry, cascad
 | **II — Single Loop** | Follow A → B → C → D → A, signal at each waypoint, and stop at the finish, with a 30-second time limit. |
 | **III — Figure Eight** | Repeat A → C → B → D → A for four laps, signal at each waypoint, and stop after the final lap. |
 | **IV — Path Replay** | Record a supported manually pushed path, optionally save it to Flash, and replay it after manual alignment at the starting position and heading. Maintain balance at the destination. |
-| **V — Remote Control** | Accept Bluetooth or browser-based serial commands for speed and steering, with input timeout handling and position hold after stopping. |
+| **V — Remote Control** | Accept Bluetooth or browser-based serial commands for speed and steering, with input timeout handling and zero-speed balancing after stopping. |
 
-An OLED interface and a browser-based serial console provide parameter tuning, status monitoring, and fault information. Parameters and recorded paths use CRC-checked A/B Flash storage. Adaptive complementary filtering supplies the main attitude estimate; Kalman and Mahony estimates run in parallel for comparison.
+An OLED interface and a browser-based serial console provide parameter tuning, status monitoring, and fault information. Parameters and recorded paths use CRC-checked A/B Flash storage. Adaptive complementary filtering supplies the default attitude estimate. Kalman and Mahony can supply pitch feedback when selected while stopped.
 
 The firmware is organized into **Board, Device, System, Control, Menu, Algorithm, Logic, Page, and Util** layers. Shared mode control is managed by `Car`, fault reporting by `Reporter`, and output protection by TIM6 and the independent watchdog.
 
@@ -702,7 +702,7 @@ Computes `Kp * error + integral - Kd * feedbackRate`. The caller supplies the me
 
 Files: `Source/Algorithm/Attitude.h` / `Source/Algorithm/Attitude.c`
 
-Maps IMU axes, learns gyro bias from 200 stable calibration samples, and estimates roll, pitch, and relative yaw. Adaptive complementary filters supply the main roll/pitch output. Acceleration magnitude determines reference confidence: the default correction weight is full within 2% of gravity and falls to zero at 10% error. Kalman pitch and six-axis Mahony estimates run alongside the main estimate for observation.
+Maps IMU axes, learns gyro bias from 200 stable calibration samples, and estimates roll, pitch, and relative yaw. Adaptive complementary filters supply roll and the default pitch output. Pitch Source can select Kalman or Mahony pitch feedback while stopped. Acceleration magnitude determines reference confidence: the default correction weight is full within 2% of gravity and falls to zero at 10% error. The complementary, Kalman and six-axis Mahony estimates are available for comparison.
 
 Default tuning is complementary tau 0.5 s; Kalman Q-angle `1e-5`, Q-bias `1e-7`, R-angle `1e-3`; Mahony Kp 2.0 and Ki 0.05. A sample gap above 30 ms invalidates filter history. Six-axis sensing provides no absolute heading reference, so yaw drift remains possible.
 
@@ -949,13 +949,13 @@ Paths can be saved/cleared through the A/B Flash slot. Current payload version i
 | `LogicReplayGetConfig()` | Read speed, lookahead, and braking settings. |
 | `LogicReplaySetConfig(const LogicReplayConfig* config)` | Validate/apply replay settings. |
 
-### 7.7 LogicRemote (Mode V: Remote Drive and Hold)
+### 7.7 LogicRemote (Mode V: Remote Drive and Balance)
 
 Files: `Source/Logic/LogicRemote.h` / `Source/Logic/LogicRemote.c`
 
-Runs every 10 ms, accepting normalized throttle/turn commands from the web serial interface and Bluetooth. Commands retain reception timestamps so delayed queue processing does not make old input appear fresh. It scales commands into target speed/yaw rate, signals horn requests, and returns to position hold after neutral/expired input and settling.
+Runs every 10 ms, accepting normalized throttle/turn commands from the web serial interface and Bluetooth. Commands retain reception timestamps so delayed queue processing does not make old input appear fresh. It scales commands into target speed/yaw rate, signals horn requests, and requests zero speed and zero steering when input is neutral or expires.
 
-Defaults are 0.30 m/s maximum speed, 2.0 rad/s maximum turn rate, and a 0.50 s timeout; the minimum configurable timeout is 0.20 s. Connection indication and input arbitration belong here rather than in the Bluetooth parser.
+Defaults are 0.30 m/s maximum speed, 2.0 rad/s maximum turn rate, and a 0.50 s timeout; the minimum configurable timeout is 0.20 s. The Remote menu and Console Editor also expose Accel and Decel for the Mode V speed ramp. Both accept 0.05–2.0 m/s² and default to 0.8 and 1.2 m/s² respectively. Connection indication and input arbitration belong here.
 
 | Interface | Description |
 | --- | --- |
@@ -965,10 +965,10 @@ Defaults are 0.30 m/s maximum speed, 2.0 rad/s maximum turn rate, and a 0.50 s t
 | `LogicRemoteSetInput(float throttle, float turn, uint8_t isHorn)` | Supply web throttle/turn/horn input with the current timestamp. |
 | `LogicRemoteSetTimedInput(float throttle, float turn, uint8_t isHorn, uint32_t tick)` | Supply web input with its original reception timestamp. |
 | `LogicRemoteResetInput(LogicRemoteSource source)` | Discard input state for the specified remote source. |
-| `LogicRemoteTask()` | Select usable input, update steering/speed, and settle into hold after stopping. |
+| `LogicRemoteTask()` | Select usable input, update steering/speed, and request zero speed and steering after driving. |
 | `LogicRemoteGetState()` | Return the current remote state. |
-| `LogicRemoteGet()` | Return link/source information and current motion/hold targets. |
-| `LogicRemoteGetConfig()` | Read speed, turn-rate, and timeout limits. |
+| `LogicRemoteGet()` | Return link and input information and current motion targets. |
+| `LogicRemoteGetConfig()` | Read speed, turn-rate, timeout, and ramp limits. |
 | `LogicRemoteSetConfig(const LogicRemoteConfig* config)` | Validate/apply remote limits. |
 
 </details>
@@ -1096,12 +1096,12 @@ Builds shared and mode-specific settings menus around EditorConfig parameter gro
 | `pageSettingsYawConfig` | Shared heading Kp. |
 | `pageSettingsYawRateConfig` | Shared yaw-rate Kp. |
 | `pageSettingsLineConfig` | Shared line-correction Kp/Kd. |
-| `pageSettingsGlobalParametersConfig` | Shared global parameter editing. |
+| `pageSettingsGlobalParametersConfig` | Shared parameters including Pitch Source. Use 0 for Complementary, 1 for Kalman, or 2 for Mahony. |
 | `pageSettingsVehicleConfig` | Wheel diameters, wheel track, and encoder ratios. |
 | `pageSettingsFiltersConfig` | Filter-family navigation. |
 | `pageSettingsComplementaryConfig` | Complementary time constant. |
 | `pageSettingsLowPassConfig` | Speed and pitch-rate low-pass time constants. |
-| `pageSettingsKalmanConfig` | Kalman process/measurement noise settings. |
+| `pageSettingsKalmanConfig` | Kalman process and measurement noise settings. |
 | `pageSettingsMahonyConfig` | Mahony proportional/integral gains. |
 | `pageSettingsReferenceConfig` | Acceleration-reference full/max error thresholds. |
 
@@ -1276,16 +1276,16 @@ Later reports preserve the original cause; the first available snapshot may be a
 
 Location: `Console/` — entry point: [Console/index.html](Console/index.html)
 
-A browser-based serial debugging interface for the balance car. It combines live waveforms, parameter editing, sensor inspection, OLED mirroring, fault information, and Mode V remote control in one dashboard. The frontend uses HTML, CSS, and JavaScript and communicates with the firmware through the Web Serial API; no dedicated desktop application or application backend is required.
+A browser-based serial debugging interface for the balance car. It combines live waveforms, parameter editing, sensor inspection, OLED mirroring, fault information, and Mode V remote control in one dashboard. The frontend uses HTML, CSS, and JavaScript and uses Web Serial for USB and Web Bluetooth for HC-08.
 
 ### Connection and Launch
 
-Use a desktop browser with Web Serial support. The interface checks for `navigator.serial` and displays a Chrome/Edge desktop prompt when the API is unavailable. The browser must allow access to the selected serial device.
+Use a desktop browser that supports the selected connection API. Open the console over localhost or HTTPS and grant access when the browser shows its device picker.
 
 Serve the project locally, for example by running the following command from the project root with Python installed:
 
 ```sh
-python -m http.server 8000 --directory Console
+python Console/serve.py
 ```
 
 Open `http://localhost:8000/`, choose the connection type, and press **CONNECT** to select the device.
@@ -1293,20 +1293,21 @@ Open `http://localhost:8000/`, choose the connection type, and press **CONNECT**
 | Connection | Firmware interface | Current configuration |
 | --- | --- | --- |
 | **USB** | USB-to-UART adapter connected to USART1: PA9 TX, PA10 RX. Cross TX/RX between the adapter and MCU and connect GND. | **460800 baud, 8 data bits, no parity, 1 stop bit (8N1)**. The selected browser baud rate must match the firmware. |
-| **Bluetooth (SPP)** | Bluetooth serial module connected to USART2: PA2 TX, PA3 RX. Pair the SPP device with the computer before selecting it. | Module-to-MCU UART: **9600 baud, 8N1**. The frontend selects the SPP service and uses a fixed 9600 setting. |
+| **Bluetooth (BLE · HC-08)** | HC-08 connected to USART2: PA2 TX, PA3 RX. Select the module in the browser picker. | Module-to-MCU UART: **9600 baud, 8N1**. The console uses GATT service `FFE0` and characteristic `FFE1`. |
 
-The USB option refers to a serial adapter connection; the current firmware does not implement native USB CDC. Bluetooth uses **Serial Port Profile (SPP)** rather than BLE GATT. The Bluetooth module's UART settings must match USART2. Its lower bandwidth results in slower status updates than the wired connection.
+USB uses a serial adapter. The HC-08 UART settings must match USART2. BLE carries waveform telemetry, command results and parameter sync. OLED mirroring and the background diagnostic panels use USB.
 
-After connection, wait for fresh device status and parameter values. An open serial port alone does not confirm that compatible firmware is responding. **SYNC** requests another synchronization of display/configuration data. Another serial application must release the same port before the console can open it.
+After connection, wait for fresh device status and parameter values. Wait for **DEVICE ONLINE** to confirm that the firmware is responding. **SYNC** requests another synchronization of display/configuration data. Another serial application must release the same port before the console can open it.
 
 ### Debugging Features
 
 | Panel / feature | Purpose |
 | --- | --- |
 | **Waveform** | Plot pitch, filter estimates, speed, accumulated position, motor duty, yaw, angular rates, and normalized line position. Select a group, toggle channels through the legend, freeze plotting, or clear the plot. |
-| **Filter comparison** | Compare raw pitch, adaptive complementary pitch, Kalman pitch, and Mahony pitch. These are observation channels; the main balance estimate still comes from the complementary path. |
+| **Filter comparison** | Compare raw pitch, adaptive complementary pitch, Kalman pitch, and Mahony pitch. Use Pitch Source in the Global editor group to select pitch feedback while stopped. |
 | **REC / CSV** | Record received telemetry in browser memory and export it as CSV for later analysis. Recording stops at the current 90,000-sample limit. Export data before closing or reloading the page. |
 | **Editor** | View and edit shared position, speed, pitch/midpoint, steering, line-following, route, replay, remote, vehicle, and filter parameters. Group filtering narrows the visible entries. |
+| **Auto PID Analysis** | View multiple parameter groups side by side and log Editor/analyst requests with device-confirmed values. Enable the local analyst bridge to share recent telemetry and accept individual PID adjustments through the browser-owned serial connection. See [Console analysis guide](Console/README.md). |
 | **System diagnostics** | Inspect selected mode, task progress, path/storage state, link freshness, and Reporter error information with available snapshots. |
 | **Initialization status** | Inspect the hardware initialization flags supplied by Board. These flags are not continuous hardware health checks. |
 | **Attitude inspection** | View the vehicle orientation and inspect IMU/attitude values through the attitude displays. |
@@ -1330,11 +1331,11 @@ Parameter changes have three distinct stages:
 
 RAM-only, unsaved, and saved indications reflect the firmware's parameter storage state. Vehicle geometry and filter changes are blocked while the vehicle is busy. A changed wheel scale resets odometry; recorded routes should be recorded again after changing that calibration.
 
-The **FILTER** waveform group compares estimates; it does not switch the balance controller between complementary, Kalman, and Mahony filters. PID feedback direction, filter delay, and useful tuning values still require verification on the physical vehicle.
+The **FILTER** waveform group compares estimates. Pitch Source in the Global editor group selects the angle used by the balance controller. PID feedback direction, filter delay, and useful tuning values still require verification on the physical vehicle.
 
 ### Suggested Debugging Workflow
 
-1. Connect the serial adapter or paired SPP device, open the console, and select the matching connection settings.
+1. Open the console and choose USB or Bluetooth (BLE · HC-08). Select the corresponding device in the browser picker.
 2. Press **CONNECT** and wait for fresh hardware, telemetry, and parameter data. Use **SYNC** if another synchronization is needed.
 3. Inspect initialization results, attitude validity, greyscale data, and Errors before starting motion. Run calibration while stopped and keep the vehicle still until it completes.
 4. Select the required mode through the OLED or mirrored menu keys. Use the mode's normal preparation/start sequence; route/replay readiness remains controlled by the firmware.
@@ -1343,7 +1344,7 @@ The **FILTER** waveform group compares estimates; it does not switch the balance
 
 ### Remote Control and Stop Behavior
 
-The Mode V PAD sends normalized throttle/turn input periodically. Closing the pad or losing page focus requests neutral input; the firmware also applies its own command timeout and settles into position hold after stopping. The actual response depends on serial delivery and the vehicle's control state.
+The Mode V PAD sends normalized throttle/turn input periodically. Closing the pad or losing page focus requests neutral input; the firmware also applies its own command timeout and requests zero-speed balancing after stopping. The actual response depends on serial delivery and the vehicle's control state.
 
 **CUT OUTPUT** sends the firmware's serial stop command, as does the normal stop control. It is a communication-based stop request, not an independent hardware emergency stop. Disconnection or a blocked link can prevent delivery. The firmware's TIM6 output guard and independent watchdog remain separate protections.
 
@@ -1492,7 +1493,7 @@ Source: `reporterRemote`
 | --- | ---: | --- | --- |
 | `ERR_REM_BALANCE` | 1 | Balance fault | Stop, check details |
 | `ERR_REM_STEERING` | 2 | Steering failed | Stop, check gains |
-| `ERR_REM_HOLD` | 3 | Hold calc failed | Stop, check gains |
+| `ERR_REM_HOLD` | 3 | Hold calculation failed in older firmware | Stop, check gains |
 | `ERR_REM_COMMAND` | 4 | Command failed | Stop, check details |
 
 ### Parameter Storage

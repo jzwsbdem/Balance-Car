@@ -18,13 +18,17 @@
 #define REMOTE_DEADZONE 0.05f
 #define REMOTE_STOP_SPEED_EPS 0.03f
 
-static LogicRemoteConfig config = { REMOTE_DEFAULT_MAX_SPEED, REMOTE_DEFAULT_MAX_TURN, REMOTE_DEFAULT_TIMEOUT };
+static LogicRemoteConfig config =
+{
+    REMOTE_DEFAULT_MAX_SPEED, REMOTE_DEFAULT_MAX_TURN, REMOTE_DEFAULT_TIMEOUT,
+    BALANCE_DEFAULT_ACCEL, BALANCE_DEFAULT_DECEL
+};
 static LogicRemoteData remoteData;
-static Anchor anchor;
 static Steering steering;
 static uint32_t lastTick;
 static uint32_t inputStartTick;
 static MotionSettle settle;
+static uint8_t isSettled;
 static uint8_t isInitialized;
 
 static void LogicRemoteReport(ReporterCode code)
@@ -43,7 +47,7 @@ static void LogicRemoteBalanceFailed(ReporterCode code)
     MotionStopOnFault(LogicRemoteTask);
     remoteData.state = remoteFault;
     remoteData.isActive = 0;
-    remoteData.isPositionSet = 0;
+    remoteData.isDriving = 0;
     remoteData.source = remoteSourceNone;
     remoteData.isLinked = 0;
     remoteData.throttle = 0.0f;
@@ -54,8 +58,13 @@ static void LogicRemoteBalanceFailed(ReporterCode code)
 
 static void LogicRemoteCommand(float speed, float duty)
 {
-    if (!MotionCommand(speed, duty, &remoteData.targetSpeed, &remoteData.steeringDuty))
+    if (!BalanceSetSpeedWithRamp(speed, config.accel, config.decel) || !BalanceSetSteering(duty))
+    {
         LogicRemoteBalanceFailed(ERR_REM_COMMAND);
+        return;
+    }
+    remoteData.targetSpeed = speed;
+    remoteData.steeringDuty = duty;
 }
 
 LogicRemoteConfig LogicRemoteGetConfig()
@@ -69,7 +78,9 @@ uint8_t LogicRemoteSetConfig(const LogicRemoteConfig* next)
         return 0;
     if (!isfinite(next->maxSpeed) || next->maxSpeed < 0.05f || next->maxSpeed > 0.4f ||
         !isfinite(next->maxYawRate) || next->maxYawRate < 0.5f || next->maxYawRate > 3.0f ||
-        !isfinite(next->timeout) || next->timeout < REMOTE_MIN_TIMEOUT_S || next->timeout > 5.0f)
+        !isfinite(next->timeout) || next->timeout < REMOTE_MIN_TIMEOUT_S || next->timeout > 5.0f ||
+        !isfinite(next->accel) || next->accel < REMOTE_MIN_RAMP || next->accel > REMOTE_MAX_RAMP ||
+        !isfinite(next->decel) || next->decel < REMOTE_MIN_RAMP || next->decel > REMOTE_MAX_RAMP)
         return 0;
 
     config = *next;
@@ -79,7 +90,7 @@ uint8_t LogicRemoteSetConfig(const LogicRemoteConfig* next)
 uint8_t LogicRemoteInit()
 {
     isInitialized = 0;
-    if (!SteeringInit(&steering) || !AnchorInit(&anchor))
+    if (!SteeringInit(&steering))
         return 0;
 
     remoteData = (LogicRemoteData){0};
@@ -107,6 +118,7 @@ void LogicRemoteStart()
     SteeringReset(&steering);
     lastTick = TimerGetTick();
     inputStartTick = lastTick;
+    isSettled = 0;
     settle.isTiming = 0;
     remoteData = (LogicRemoteData){0};
     remoteData.state = remoteWaiting;
@@ -158,7 +170,7 @@ static void LogicRemoteInput(LogicRemoteSource source, float throttle, float tur
 
     if (remoteData.source == remoteSourceNone)
     {
-        if (!remoteData.isPositionSet)
+        if (!isSettled)
             return;
         if (hasMotion && (fabsf(throttle) >= REMOTE_DEADZONE || fabsf(turn) >= REMOTE_DEADZONE))
             remoteData.source = source;
@@ -205,7 +217,6 @@ void LogicRemoteTask()
     float dt;
     float throttle;
     float turn;
-    uint8_t isDriving;
 
     if (!remoteData.isActive)
         return;
@@ -233,8 +244,7 @@ void LogicRemoteTask()
     {
         remoteData.state = remoteRunning;
         lastTick = now;
-        remoteData.targetPosition = MotionCapturePosition(&anchor, input->odometry.position, now,
-            &remoteData.isPositionSet);
+        isSettled = 1;
         settle.isTiming = 0;
     }
 
@@ -246,11 +256,11 @@ void LogicRemoteTask()
 
     throttle = fabsf(remoteData.throttle) >= REMOTE_DEADZONE ? remoteData.throttle : 0.0f;
     turn = fabsf(remoteData.turn) >= REMOTE_DEADZONE ? remoteData.turn : 0.0f;
-    isDriving = (throttle != 0.0f || turn != 0.0f) ? 1U : 0U;
+    remoteData.isDriving = throttle != 0.0f || turn != 0.0f;
 
-    if (isDriving)
+    if (remoteData.isDriving)
     {
-        remoteData.isPositionSet = 0;
+        isSettled = 0;
         settle.isTiming = 0;
         SteeringSetYawRateTarget(&steering, turn * config.maxYawRate);
         steerInput.yaw = input->attitude.yaw;
@@ -262,26 +272,16 @@ void LogicRemoteTask()
         return;
     }
 
-    if (!remoteData.isPositionSet)
+    if (!isSettled)
     {
         SteeringReset(&steering);
-        if (MotionIsSettled(&settle, input->odometry.speed, REMOTE_STOP_SPEED_EPS, now, REMOTE_SETTLE_MS))
-        {
-            remoteData.targetPosition = MotionCapturePosition(&anchor, input->odometry.position, now,
-                &remoteData.isPositionSet);
-        }
-        else
-        {
-            LogicRemoteCommand(0.0f, 0.0f);
-            return;
-        }
+        isSettled = MotionIsSettled(&settle, input->odometry.speed, REMOTE_STOP_SPEED_EPS, now, REMOTE_SETTLE_MS);
     }
 
-    if (remoteData.source != remoteSourceNone)
+    if (isSettled && remoteData.source != remoteSourceNone)
         LogicRemoteReleaseInput();
 
-    if (!MotionHold(&anchor, input->odometry.position, now, &remoteData.targetSpeed, &remoteData.steeringDuty))
-        LogicRemoteBalanceFailed(ERR_REM_HOLD);
+    LogicRemoteCommand(0.0f, 0.0f);
 }
 
 LogicRemoteState LogicRemoteGetState()
