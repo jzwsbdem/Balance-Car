@@ -9,7 +9,6 @@
 #include "Reporter.h"
 #include <stddef.h>
 
-#define MENU_HISTORY_COUNT 8U
 #define MENU_NOTICE_MS 2000U
 #define MENU_PAGE_SLIDE_MS 200U
 
@@ -294,6 +293,26 @@ void MenuTask()
 MenuPage MenuGetPage()
 {
     return currentPage;
+}
+
+uint8_t MenuIsDisplayReady()
+{
+    return !isPending && !isBackPending && !(popupLine1 && isPopupChanged) && !isChanged &&
+        !key1.isPressPending && !key2.isPressPending && !key3.isPressPending && !key4.isPressPending;
+}
+
+uint8_t MenuReadNavigation(uint8_t* data)
+{
+    uint8_t end = 0;
+    uint8_t i;
+
+    data[end++] = isEditing;
+    for (i = 0; i < historyCount; i++)
+    {
+        data[end++] = (uint8_t)history[i];
+        data[end++] = indexes[history[i]];
+    }
+    return end;
 }
 
 MenuPage MenuGetModePage()

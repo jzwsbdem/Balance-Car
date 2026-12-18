@@ -77,7 +77,6 @@ void TelemetryRead(TelemetryData* data)
     uint8_t isLoop1Holding = loop1->isActive && loop1->isPositionSet;
     uint8_t isLoop2Holding = loop2->isActive && loop2->isPositionSet;
     uint8_t isReplayHolding = replay->isActive && replay->isPositionSet;
-    uint8_t isRemoteHolding = remote->isActive && remote->isPositionSet;
     uint8_t flags = 0;
     uint8_t ioFlags = 0;
 
@@ -89,7 +88,8 @@ void TelemetryRead(TelemetryData* data)
     data->values[5] = estimator->odometry.speed;
     data->values[6] = estimator->odometry.leftSpeed;
     data->values[7] = estimator->odometry.rightSpeed;
-    data->values[8] = isRemoteHolding ? remote->targetPosition : (isReplayHolding ? replay->targetPosition : (isLoop2Holding ? loop2->targetPosition : (isLoop1Holding ? loop1->targetPosition : hold->targetPosition)));
+    data->values[8] = mode.mode == carRemote ? 0.0f : (isReplayHolding ? replay->targetPosition :
+        (isLoop2Holding ? loop2->targetPosition : (isLoop1Holding ? loop1->targetPosition : hold->targetPosition)));
     data->values[9] = estimator->odometry.position;
     data->values[10] = balance->balanceDuty;
     data->values[11] = estimator->attitude.yaw;
@@ -107,9 +107,9 @@ void TelemetryRead(TelemetryData* data)
         flags |= (uint8_t)(1U << 3);
     if (balance->isOutputEnabled)
         flags |= (uint8_t)(1U << 4);
-    if (balance->state == balanceRunning && ((hold->isActive && hold->isPositionSet) || isLoop1Holding || isLoop2Holding || isReplayHolding || isRemoteHolding))
+    if (balance->state == balanceRunning && ((hold->isActive && hold->isPositionSet) || isLoop1Holding || isLoop2Holding || isReplayHolding))
         flags |= (uint8_t)(1U << 5);
-    if ((loop1->isActive && loop1->state >= loop1SegAB && loop1->state <= loop1SegDA) || (loop2->isActive && loop2->state >= loop2AlignA && loop2->state <= loop2SegDA) || (replay->isActive && (replay->state == replayRunning || replay->state == replayTurning)) || (remote->isActive && remote->state == remoteRunning && !remote->isPositionSet))
+    if ((loop1->isActive && loop1->state >= loop1SegAB && loop1->state <= loop1SegDA) || (loop2->isActive && loop2->state >= loop2AlignA && loop2->state <= loop2SegDA) || (replay->isActive && (replay->state == replayRunning || replay->state == replayTurning)) || (remote->isActive && remote->state == remoteRunning && remote->isDriving))
         flags |= (uint8_t)(1U << 6);
     if (IndicatorIsActive())
         flags |= (uint8_t)(1U << 7);

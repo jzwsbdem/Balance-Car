@@ -1,6 +1,8 @@
 #pragma once
 #include <stdint.h>
 
+#define MENU_HISTORY_COUNT 8U
+
 typedef enum
 {
     pageSelection = 0,
@@ -71,6 +73,8 @@ MenuKey;
 uint8_t MenuInit();
 void MenuTask();
 MenuPage MenuGetPage();
+uint8_t MenuIsDisplayReady();
+uint8_t MenuReadNavigation(uint8_t* data);
 MenuPage MenuGetModePage();
 void MenuSwitchPage(MenuPage nextPage);
 void MenuRequestRedraw();

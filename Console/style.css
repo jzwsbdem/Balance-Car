@@ -566,10 +566,6 @@ canvas#scope {
   color: var(--danger);
 }
 
-.hw-cell-wide {
-  grid-column: 1 / -1;
-}
-
 .hw-cell.clickable {
   cursor: pointer;
 }
@@ -668,6 +664,44 @@ canvas#oled {
   image-rendering: crisp-edges;
   background: #000000;
   display: block;
+}
+
+.oled-verify-status {
+  flex: 0 0 13px;
+  min-width: 0;
+  width: 100%;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oled-verify-status.error {
+  color: var(--danger);
+}
+
+.device-preview {
+  position: relative;
+}
+
+.device-preview-note {
+  display: none;
+}
+
+.device-preview.unavailable canvas,
+.hw-grid.unavailable .hw-cell,
+.hw-grid.unavailable + .hw-subrow #hwSummary {
+  visibility: hidden;
+}
+
+.device-preview.unavailable .device-preview-note {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
 }
 
 .keys {
@@ -992,3 +1026,20 @@ canvas#oled {
 .console-feedback { color: var(--muted); overflow-wrap: anywhere; }
 .pid-row.has-draft .pid-input { border-color: var(--accent); }
 .pid-row.apply-error .pid-input { border-color: var(--danger); }
+
+.auto-pid-win { width: min(1200px, 96vw); max-height: 90vh; }
+.auto-pid-win .modal-bd { min-height: 0; overflow: auto; }
+.auto-pid-toolbar, .auto-pid-groups { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.auto-pid-toolbar span { color: var(--muted); }
+.auto-pid-groups button[aria-pressed="true"] { background: var(--accent-dim); color: var(--accent-bright); border-color: var(--accent); }
+.auto-pid-values { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 8px; min-height: 130px; }
+.auto-pid-card { border: 1px solid var(--border); background: var(--panel-alt); padding: 10px; flex: 1 0 220px; }
+.auto-pid-card h3 { color: var(--accent); font-size: 12px; margin-bottom: 10px; }
+.auto-pid-parameter { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; }
+.auto-pid-parameter strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.auto-pid-card small { color: var(--muted); }
+.auto-pid-log { max-height: 32vh; min-height: 100px; overflow: auto; border: 1px solid var(--border); }
+.auto-pid-log table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+.auto-pid-log td, .auto-pid-log th { padding: 8px; text-align: left; border-bottom: 1px solid var(--border); }
+.auto-pid-log td:last-child { white-space: normal; min-width: 180px; }
+.auto-pid-log th { position: sticky; top: 0; background: var(--panel-alt); }

@@ -3,6 +3,8 @@
 #include <stdint.h>
 
 #define REMOTE_MIN_TIMEOUT_S 0.20f
+#define REMOTE_MIN_RAMP 0.05f
+#define REMOTE_MAX_RAMP 2.0f
 
 typedef enum
 {
@@ -25,13 +27,12 @@ typedef struct
 {
     LogicRemoteState state;
     uint8_t isActive;
-    uint8_t isPositionSet;
+    uint8_t isDriving;
     LogicRemoteSource source;
     uint8_t isLinked;
     uint32_t lastCommandTick;
     float throttle;
     float turn;
-    float targetPosition;
     float targetSpeed;
     float steeringDuty;
 }
@@ -42,6 +43,8 @@ typedef struct
     float maxSpeed;
     float maxYawRate;
     float timeout;
+    float accel;
+    float decel;
 }
 LogicRemoteConfig;
 

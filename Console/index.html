@@ -17,9 +17,10 @@
     </div>
 
     <div class="top-controls">
+      <button id="autoPidBtn">AUTO PID ANALYSIS</button>
       <select id="transportSelect" aria-label="Connection type">
         <option value="usb" selected>USB</option>
-        <option value="bluetooth">Bluetooth (SPP)</option>
+        <option value="ble">Bluetooth (BLE · HC-08)</option>
       </select>
       <select id="baudSelect" title="Baud Rate">
         <option value="115200">115200</option>
@@ -37,9 +38,7 @@
     </div>
   </header>
 
-  <div id="apiWarn" class="warn-bar">
-    [ERR] Web Serial API unavailable. Open this console in Chrome or Edge desktop.
-  </div>
+  <div id="apiWarn" class="warn-bar"></div>
 
   <main class="workspace">
 
@@ -128,6 +127,20 @@
                   <td>Global</td>
                   <td>BMax Speed <span class="param-unit">m/s</span></td>
                   <td><input class="pid-input" type="text" value="0.400" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-row" data-slot="39" data-loop="17" data-idx="0" data-display-group="global" data-step="0.1" data-min="0" data-max="5">
+                  <td>Global</td>
+                  <td>Start Boost <span class="param-unit">%</span></td>
+                  <td><input class="pid-input" type="text" value="0.0" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-row" data-slot="40" data-loop="18" data-display-group="global" data-idx="0" data-step="1" data-min="0" data-max="2">
+                  <td>Global</td>
+                  <td>Pitch Source <span class="param-unit">0 Complementary / 1 Kalman / 2 Mahony</span></td>
+                  <td><input class="pid-input" type="text" value="0" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
 
@@ -282,6 +295,18 @@
                   <td><input class="pid-input" type="text" value="0.500" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
+                <tr class="pid-row" data-slot="41" data-loop="19" data-display-group="10" data-idx="0" data-step="0.05" data-min="0.05" data-max="2">
+                  <td>Remote</td>
+                  <td>Accel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="0.800" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="42" data-loop="19" data-display-group="10" data-idx="1" data-step="0.05" data-min="0.05" data-max="2">
+                  <td>Remote</td>
+                  <td>Decel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="1.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
                 <tr class="pid-group-row" data-group-hdr="11"><td colspan="4">12 // VEHICLE</td></tr>
                 <tr class="pid-row" data-slot="24" data-loop="11" data-idx="0" data-step="0.1" data-min="20" data-max="200">
                   <td>Vehicle</td>
@@ -380,7 +405,7 @@
                 </tr>
               </tbody>
             </table>
-            <div class="console-feedback">Filters: stop all modes before editing. Reference requires Full Error &lt; Max Error. Kalman and Mahony remain parallel estimates; use Save Params to retain changes.</div>
+            <div class="console-feedback">Filters: stop all modes before editing. Reference requires Full Error &lt; Max Error. Global / Pitch Source selects Complementary, Kalman or Mahony while stopped. Use Save Params to retain changes.</div>
             <div class="console-feedback">Vehicle: stop all modes before editing. Changes reset odometry; clear and re-record old paths, including paths stored in Flash.</div>
           </div>
         </div>
@@ -428,18 +453,14 @@
           <span id="balanceStateTag" class="state-tag">STOPPED</span>
         </div>
         <div class="panel-bd">
-          <div class="hw-grid">
+          <div id="hardwarePreview" class="hw-grid device-preview">
             <div class="hw-cell" data-hw="0"><span class="hw-name">OLED</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div id="mpuHwCell" class="hw-cell" data-hw="1" title="Click to open MPU6050 Inspector"><span class="hw-name">MPU6050</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div class="hw-cell" data-hw="2"><span class="hw-name">Motor Left</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div class="hw-cell" data-hw="3"><span class="hw-name">Motor Right</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div class="hw-cell" data-hw="4"><span class="hw-name">Encoder Left</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div class="hw-cell" data-hw="5"><span class="hw-name">Encoder Right</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div class="hw-cell" data-hw="6"><span class="hw-name">Key 1</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div class="hw-cell" data-hw="7"><span class="hw-name">Key 2</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div class="hw-cell" data-hw="8"><span class="hw-name">Key 3</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div class="hw-cell" data-hw="9"><span class="hw-name">Key 4</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
-            <div id="greyscaleHwCell" class="hw-cell hw-cell-wide clickable" data-hw="10" title="Click to open Greyscale Inspector"><span class="hw-name">Greyscale (8-CH)</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div id="mpuHwCell" class="hw-cell clickable" data-hw="1" title="Click to open MPU6050 Inspector"><span class="hw-name">MPU6050</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="2 3" data-hw-labels="L R"><span class="hw-name">Motors</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="4 5" data-hw-labels="L R"><span class="hw-name">Encoders</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div class="hw-cell" data-hw="6 7 8 9" data-hw-labels="1 2 3 4"><span class="hw-name">Keys</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <div id="greyscaleHwCell" class="hw-cell clickable" data-hw="10" title="Click to open Greyscale Inspector"><span class="hw-name">Greyscale (8-CH)</span><span class="hw-stat"><span class="hw-txt">--</span><span class="led-sq"></span></span></div>
+            <span class="device-preview-note">NOT AVAILABLE</span>
           </div>
           <div class="hw-subrow">
             <div class="board-leds">
@@ -460,8 +481,9 @@
           <span class="panel-meta">PITCH / ROLL / YAW</span>
         </div>
         <div class="panel-bd">
-          <div class="hud-canvas-box">
+          <div id="attitudePreview" class="hud-canvas-box device-preview">
             <canvas id="attitude3d"></canvas>
+            <span class="device-preview-note">NOT AVAILABLE</span>
           </div>
         </div>
       </div>
@@ -469,7 +491,7 @@
 
       <div class="panel">
         <div class="panel-hd">
-          <span class="panel-title">[06] OLED MIRROR // INPUT</span>
+          <span id="oledPanelTitle" class="panel-title">[06] OLED MIRROR // INPUT</span>
           <div class="panel-tools">
             <select id="colorSelect" title="OLED Color">
               <option value="#ff8c00" selected>AMBER</option>
@@ -479,6 +501,8 @@
             </select>
             <button id="syncBtn" disabled>SYNC</button>
             <button id="clearBtn">CLR</button>
+            <button id="verifyOLEDButton" disabled>VERIFY</button>
+            <button id="alignOLEDButton" hidden disabled>ALIGN</button>
           </div>
         </div>
         <div class="oled-panel-bd">
@@ -503,6 +527,7 @@
               <span class="key-hint">Esc / Bksp</span>
             </button>
           </div>
+          <output id="oledVerifyStatus" class="oled-verify-status" role="status" tabindex="-1"></output>
         </div>
       </div>
     </section>
@@ -530,10 +555,10 @@
             <span class="kv-k">WHO_AM_I</span><span id="mpuIdVal" class="kv-v">--</span>
             <span class="kv-k">STATUS</span><span id="mpuDiagVal" class="kv-v">--</span>
             <span class="kv-k">CALIBRATION</span><span id="calStateVal" class="kv-v">--</span>
-            <span class="kv-k">PITCH</span><span id="pitchVal" class="kv-v">0.00°</span>
-            <span class="kv-k">ROLL</span><span id="rollVal" class="kv-v">0.00°</span>
-            <span class="kv-k">PITCH RATE</span><span id="rateVal" class="kv-v">0.0°/s</span>
-            <span class="kv-k">TARGET PITCH</span><span id="targetPitchVal" class="kv-v">0.00°</span>
+            <span class="kv-k">PITCH</span><span id="pitchVal" class="kv-v">--</span>
+            <span class="kv-k">ROLL</span><span id="rollVal" class="kv-v">--</span>
+            <span class="kv-k">PITCH RATE</span><span id="rateVal" class="kv-v">--</span>
+            <span class="kv-k">TARGET PITCH</span><span id="targetPitchVal" class="kv-v">--</span>
           </div>
         </div>
         <div class="modal-foot">
@@ -651,12 +676,28 @@
     </div>
   </div>
 
+  <div id="autoPidModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="autoPidTitle">
+    <div class="modal-win auto-pid-win">
+      <div class="panel-hd"><span id="autoPidTitle" class="panel-title">AUTO PID ANALYSIS</span><button id="autoPidClose" class="btn-danger" aria-label="Close PID analysis">X</button></div>
+      <div class="modal-bd">
+        <div class="auto-pid-toolbar"><button id="autoPidEnable">ENABLE ANALYSIS</button><button id="autoPidStop" class="btn-danger" disabled>CUT OUTPUT</button><span id="autoPidStatus">Analysis paused</span></div>
+        <div id="autoPidGroups" class="auto-pid-groups" aria-label="Select parameter groups"></div>
+        <div id="autoPidValues" class="auto-pid-values"></div>
+        <div class="auto-pid-log"><table><thead><tr><th>Time / Source</th><th>Parameter</th><th>Before</th><th>Requested</th><th>Confirmed</th><th>Result / Reason</th></tr></thead><tbody id="autoPidLog"></tbody></table></div>
+        <div class="modal-foot"><span>Live device values · RAM changes only · Opening this window does not tune PID</span><button id="autoPidClear">CLEAR LOG</button></div>
+      </div>
+    </div>
+  </div>
+
   <script defer src="js/protocol.js"></script>
+  <script defer src="js/oled-font.js"></script>
+  <script defer src="js/oled-menu.js"></script>
   <script defer src="js/oled.js"></script>
   <script defer src="js/scope.js"></script>
   <script defer src="js/attitude.js"></script>
   <script defer src="js/greyscale.js"></script>
   <script defer src="js/gamepad.js"></script>
+  <script defer src="js/autopid.js"></script>
   <script defer src="js/app.js"></script>
 </body>
 </html>

@@ -52,13 +52,21 @@ uint8_t GreyscaleInit(Greyscale* sensor)
     sensor->isInitialized = 0;
     sensor->isNormalized = 0;
     sensor->version = 0;
+    sensor->initLines = 0;
+    sensor->pingStage = 0;
+    sensor->pingReply = 0;
+    sensor->versionStage = 0;
 
     if (!GreyscaleValid(sensor) || !I2CBusInit(sensor->bus))
         return 0;
 
+    sensor->initLines = (HAL_GPIO_ReadPin(sensor->bus->sdaPort, sensor->bus->sdaPin) == GPIO_PIN_SET) |
+        ((HAL_GPIO_ReadPin(sensor->bus->sclPort, sensor->bus->sclPin) == GPIO_PIN_SET) << 1);
     for (attempt = 0; attempt < PING_MAX_RETRIES; attempt++)
     {
-        if (I2CBusReadArray(sensor->bus, sensor->address, CMD_PING, &value, 1) && value == PING_REPLY)
+        sensor->pingReply = 0;
+        if (I2CBusReadArrayTrace(sensor->bus, sensor->address, CMD_PING, &sensor->pingReply, 1,
+            &sensor->pingStage) && sensor->pingReply == PING_REPLY)
         {
             isPingOk = 1;
             break;
@@ -70,7 +78,7 @@ uint8_t GreyscaleInit(Greyscale* sensor)
     if (!isPingOk)
         return 0;
 
-    if (!I2CBusReadArray(sensor->bus, sensor->address, CMD_VERSION, &value, 1))
+    if (!I2CBusReadArrayTrace(sensor->bus, sensor->address, CMD_VERSION, &value, 1, &sensor->versionStage))
         return 0;
 
     sensor->version = value;

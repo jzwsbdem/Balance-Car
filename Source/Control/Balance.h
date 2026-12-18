@@ -55,13 +55,21 @@ typedef struct
 }
 BalanceFilterConfig;
 
+#define BALANCE_MAX_START_BOOST 5.0f
+
+float BalanceGetStartBoost();
+uint8_t BalanceSetStartBoost(float boost);
 BalanceFilterConfig BalanceGetFilterConfig();
 uint8_t BalanceSetFilterConfig(const BalanceFilterConfig* config);
 uint8_t BalanceInit();
 void BalanceStart();
 void BalanceStop();
 uint8_t BalanceCoast();
+#define BALANCE_DEFAULT_ACCEL 0.8f
+#define BALANCE_DEFAULT_DECEL 1.2f
+
 uint8_t BalanceSetSpeed(float speed);
+uint8_t BalanceSetSpeedWithRamp(float speed, float accel, float decel);
 uint8_t BalanceSetSteering(float duty);
 uint8_t BalanceUpdate(const BalanceInput* input, float dt);
 uint8_t BalanceSetGains(BalanceLoop loop, float kp, float ki, float kd);

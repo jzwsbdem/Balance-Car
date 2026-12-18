@@ -12,22 +12,36 @@ window.ConsoleApp.Protocol = {
   FRAME_FILTER_EXTRA: 0x0B,
   FRAME_GOAL: 0x0C,
   FRAME_REPORTER: 0x0D,
+  FRAME_MENU: 0x0E,
+  FRAME_OLED_CHECK: 0x0F,
   VERSION: 1,
   TELEMETRY_SIZE: 81,
   FRAME_GREYSCALE: 0x05,
   FRAME_TASKS: 0x06,
   FRAME_KEY: 0x10,
   FRAME_SYNC: 0x11,
+  SYNC_PITCH_SOURCE: 0x01,
+  SYNC_REMOTE_RAMP: 0x02,
   FRAME_PID_SET_V2: 0x14,
   FRAME_CMD: 0x13,
   FRAME_REMOTE: 0x15,
   FRAME_KEEPALIVE: 0x16,
+  FRAME_MENU_REQUEST: 0x17,
+  MENU_ALIGN: 0x01,
   CMD_START: 0x01,
   CMD_STOP: 0x02,
   CMD_CALIBRATE: 0x03,
   CMD_READ_PID: 0x04,
-  CMD_SAVE_PARAMS: 0x05
+  CMD_SAVE_PARAMS: 0x05,
+  CMD_RECORD: 0x06,
+  CMD_SAVE_PATH: 0x07,
+  CMD_CLEAR_PATH: 0x08,
+  CMD_CLEAR_ERRORS: 0x09,
+  CMD_START_MODE_BASE: 0x20
 };
+
+const HC08_SERVICE = "0000ffe0-0000-1000-8000-00805f9b34fb";
+const HC08_CHARACTERISTIC = "0000ffe1-0000-1000-8000-00805f9b34fb";
 
 window.ConsoleApp.SerialLink = class SerialLink {
   constructor(onFrame, onStateChange) {
@@ -36,7 +50,18 @@ window.ConsoleApp.SerialLink = class SerialLink {
     this.port = null;
     this.reader = null;
     this.writer = null;
+    this.bleDevice = null;
+    this.bleCharacteristic = null;
+    this.bleWrite = Promise.resolve();
     this.isConnected = false;
+    this.onBleData = (event) => {
+      if (!this.isConnected || event.target !== this.bleCharacteristic) return;
+      const value = event.target.value;
+      for (let i = 0; i < value.byteLength; i++) this.feedByte(value.getUint8(i));
+    };
+    this.onBleDisconnect = (event) => {
+      if (event.target === this.bleDevice) this.disconnect();
+    };
 
     this.rxState = 0;
     this.rxType = 0;
@@ -46,8 +71,8 @@ window.ConsoleApp.SerialLink = class SerialLink {
     this.rxBuf = new Uint8Array(256);
   }
 
-  static isSupported() {
-    return "serial" in navigator;
+  static isSupported(transport) {
+    return transport === "ble" ? Boolean(navigator.bluetooth?.requestDevice) : Boolean(navigator.serial?.requestPort);
   }
 
   feedByte(byte) {
@@ -89,7 +114,7 @@ window.ConsoleApp.SerialLink = class SerialLink {
   }
 
   async sendFrame(type, payload = []) {
-    if (!this.writer) return false;
+    if (!this.isConnected || (!this.writer && !this.bleCharacteristic)) return false;
     const P = window.ConsoleApp.Protocol;
     const frame = new Uint8Array(5 + payload.length);
     frame[0] = P.HEADER_0;
@@ -102,29 +127,66 @@ window.ConsoleApp.SerialLink = class SerialLink {
       xor ^= payload[i];
     }
     frame[4 + payload.length] = xor;
-    await this.writer.write(frame);
+    const characteristic = this.bleCharacteristic;
+    if (!characteristic) {
+      await this.writer.write(frame);
+      return true;
+    }
+
+    const write = this.bleWrite.then(async () => {
+      if (!this.isConnected || this.bleCharacteristic !== characteristic) return false;
+      await characteristic.writeValueWithoutResponse(frame);
+      return true;
+    });
+    this.bleWrite = write.catch(() => {});
+    return write;
+  }
+
+  async connectBle() {
+    const device = await navigator.bluetooth.requestDevice({
+      acceptAllDevices: true,
+      optionalServices: [HC08_SERVICE]
+    }).catch((err) => {
+      if (err.name === "NotFoundError") return null;
+      throw err;
+    });
+    if (!device) return false;
+
+    this.bleDevice = device;
+    device.addEventListener("gattserverdisconnected", this.onBleDisconnect);
+    const server = await device.gatt.connect();
+    const service = await server.getPrimaryService(HC08_SERVICE);
+    const characteristic = await service.getCharacteristic(HC08_CHARACTERISTIC);
+    if (!characteristic.properties.notify || !characteristic.properties.writeWithoutResponse) {
+      throw new Error("HC-08 FFE1 must support notifications and writes without response.");
+    }
+
+    this.bleCharacteristic = characteristic;
+    characteristic.addEventListener("characteristicvaluechanged", this.onBleData);
+    await characteristic.startNotifications();
+    if (!server.connected || this.bleDevice !== device) throw new Error("HC-08 disconnected during setup.");
     return true;
   }
 
   async connect(baudRate, transport = "usb") {
+    const isBle = transport === "ble";
     try {
-      const isBluetooth = transport === "bluetooth";
-      this.port = isBluetooth
-        ? await navigator.serial.requestPort({
-          filters: [{ bluetoothServiceClassId: "00001101-0000-1000-8000-00805f9b34fb" }]
-        })
-        : await navigator.serial.requestPort();
-      await this.port.open({ baudRate: isBluetooth ? 9600 : Number(baudRate) });
-      this.writer = this.port.writable.getWriter();
-      this.reader = this.port.readable.getReader();
       this.rxState = 0;
+      if (isBle) {
+        if (!await this.connectBle()) return false;
+      } else {
+        this.port = await navigator.serial.requestPort();
+        await this.port.open({ baudRate: Number(baudRate) });
+        this.writer = this.port.writable.getWriter();
+        this.reader = this.port.readable.getReader();
+      }
       this.isConnected = true;
       if (this.onStateChange) this.onStateChange(true);
-      this.readLoop();
+      if (!isBle) this.readLoop();
       return true;
     } catch (err) {
-      if (err && err.name !== "NotFoundError") {
-        alert("Failed to open serial port: " + err.message);
+      if (isBle || err.name !== "NotFoundError") {
+        alert((isBle ? "Failed to connect to HC-08: " : "Failed to open serial port: ") + err.message);
       }
       await this.disconnect();
       return false;
@@ -152,6 +214,15 @@ window.ConsoleApp.SerialLink = class SerialLink {
   async disconnect() {
     const wasConnected = this.isConnected;
     this.isConnected = false;
+    this.bleCharacteristic?.removeEventListener("characteristicvaluechanged", this.onBleData);
+    const device = this.bleDevice;
+    this.bleDevice = null;
+    this.bleCharacteristic = null;
+    this.bleWrite = Promise.resolve();
+    if (device) {
+      device.removeEventListener("gattserverdisconnected", this.onBleDisconnect);
+      if (device.gatt.connected) device.gatt.disconnect();
+    }
     if (this.onStateChange && wasConnected) this.onStateChange(false);
     try { if (this.reader) { await this.reader.cancel(); this.reader.releaseLock(); } } catch (_) {}
     try { if (this.writer) { this.writer.releaseLock(); } } catch (_) {}

@@ -23,7 +23,7 @@ void SerialInit(Serial* device)
         return;
 
     handle = device->handle;
-    *device = (Serial){0};
+    memset(device, 0, sizeof(*device));
     device->handle = handle;
 
     SerialPoll(device);

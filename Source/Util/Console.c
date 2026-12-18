@@ -9,6 +9,7 @@
 #include "LogicReplay.h"
 #include "LogicRemote.h"
 #include "MenuCore.h"
+#include "MenuView.h"
 #include "Indicator.h"
 #include "LogicHold.h"
 #include "EditorConfig.h"
@@ -22,9 +23,8 @@
 
 #define CONSOLE_PERIOD_MS 5U
 #define CONSOLE_TELEMETRY_PERIOD_MS 20U
-#define CONSOLE_BLUETOOTH_TELEMETRY_MS 150U
-#define CONSOLE_BLUETOOTH_GREYSCALE_MS 500U
-#define CONSOLE_BLUETOOTH_STATUS_MS 2000U
+#define CONSOLE_BLUETOOTH_TELEMETRY_MS 200U
+#define CONSOLE_BLUETOOTH_FILTER_MS 750U
 #define CONSOLE_BLUETOOTH_TIMEOUT_MS 3500U
 #define CONSOLE_BLUETOOTH_FRAME_GAP_MS 120U
 #define CONSOLE_GREYSCALE_PERIOD_MS 50U
@@ -45,25 +45,37 @@
 #define CONSOLE_FRAME_FILTER_EXTRA 0x0BU
 #define CONSOLE_FRAME_GOAL 0x0CU
 #define CONSOLE_FRAME_REPORTER 0x0DU
+#define CONSOLE_FRAME_MENU 0x0EU
+#define CONSOLE_FRAME_OLED_CHECK 0x0FU
 #define CONSOLE_PROTOCOL_VERSION 1U
 #define CONSOLE_TELEMETRY_EXT_SIZE 81U
 #define CONSOLE_FRAME_GREYSCALE 0x05U
 #define CONSOLE_FRAME_TASKS 0x06U
 #define CONSOLE_FRAME_KEY 0x10U
 #define CONSOLE_FRAME_SYNC 0x11U
+#define CONSOLE_SYNC_PITCH_SOURCE 0x01U
+#define CONSOLE_SYNC_REMOTE_RAMP 0x02U
 #define CONSOLE_FRAME_PID_SET_V2 0x14U
 #define CONSOLE_FRAME_CMD 0x13U
 #define CONSOLE_FRAME_REMOTE 0x15U
 #define CONSOLE_FRAME_KEEPALIVE 0x16U
+#define CONSOLE_FRAME_MENU_REQUEST 0x17U
+#define CONSOLE_MENU_ALIGN 0x01U
 
 #define CONSOLE_CMD_START 0x01U
 #define CONSOLE_CMD_STOP 0x02U
 #define CONSOLE_CMD_CALIBRATE 0x03U
 #define CONSOLE_CMD_READ_PID 0x04U
 #define CONSOLE_CMD_SAVE_PARAMS 0x05U
+#define CONSOLE_CMD_RECORD 0x06U
+#define CONSOLE_CMD_SAVE_PATH 0x07U
+#define CONSOLE_CMD_CLEAR_PATH 0x08U
+#define CONSOLE_CMD_CLEAR_ERRORS 0x09U
+#define CONSOLE_CMD_START_MODE_BASE 0x20U
 
 #define CONSOLE_RX_MAX_PAYLOAD 8U
 #define CONSOLE_OLED_FRAME_SIZE (5U + OLED_WIDTH + 1U)
+#define CONSOLE_MENU_FRAME_SIZE (10U + OLED_PAGES * (1U + MENU_DISPLAY_COLUMNS) + 2U * MENU_HISTORY_COUNT)
 
 typedef enum
 {
@@ -104,17 +116,21 @@ static uint8_t replyHead;
 static uint8_t replyTail;
 static uint8_t replyCount;
 static uint8_t isExtended;
+static uint8_t syncFeatures;
 static uint32_t telemetrySeq;
 static uint32_t telemetryScheduleTick;
 static uint8_t isGreyscaleDirty;
 static uint8_t isTasksDirty;
 static uint32_t hardwareTick;
 static uint32_t pidTick;
+static uint32_t pidRevision;
 static uint32_t telemetryTick;
 static uint32_t filterTick;
 static uint32_t reporterTick;
 static uint32_t greyscaleTick;
 static uint32_t tasksTick;
+static uint8_t menuRequest;
+static uint8_t isMenuAlignRequested;
 static uint8_t isInitialized;
 
 typedef struct
@@ -161,6 +177,11 @@ static ConsoleResult ConsoleCarResult(CarResult result)
 
 static ConsoleResult ConsoleRunCommand(uint8_t command)
 {
+    if (command > CONSOLE_CMD_START_MODE_BASE && command <= CONSOLE_CMD_START_MODE_BASE + carRemote)
+    {
+        CarResult result = CarSelectMode((CarMode)(command - CONSOLE_CMD_START_MODE_BASE));
+        return ConsoleCarResult(result == carOk ? CarStart() : result);
+    }
     switch (command)
     {
         case CONSOLE_CMD_START:
@@ -169,6 +190,18 @@ static ConsoleResult ConsoleRunCommand(uint8_t command)
             return ConsoleCarResult(CarStop());
         case CONSOLE_CMD_CALIBRATE:
             return ConsoleCarResult(CarCalibrate());
+        case CONSOLE_CMD_RECORD:
+        {
+            CarResult result = CarSelectMode(carReplay);
+            return ConsoleCarResult(result == carOk ? CarRecordToggle() : result);
+        }
+        case CONSOLE_CMD_SAVE_PATH:
+            return LogicReplaySavePath() ? consoleOk : consoleUnavailable;
+        case CONSOLE_CMD_CLEAR_PATH:
+            return LogicReplayClearPath() ? consoleOk : consoleUnavailable;
+        case CONSOLE_CMD_CLEAR_ERRORS:
+            ReporterClear();
+            return consoleOk;
         case CONSOLE_CMD_READ_PID:
             isPidDirty = 1;
             return consoleOk;
@@ -237,10 +270,17 @@ static void ConsoleHandleFrame(uint8_t type, const uint8_t* payload, uint8_t len
         if (key >= 1U && key <= 4U)
             KeyTrigger(consoleKeys[key - 1U]);
     }
-    else if (type == CONSOLE_FRAME_SYNC && (length == 0U || length == 1U))
+    else if (type == CONSOLE_FRAME_SYNC && length <= 2U)
     {
-        isExtended = length == 1U && payload[0] == CONSOLE_PROTOCOL_VERSION;
+        isExtended = length && payload[0] == CONSOLE_PROTOCOL_VERSION;
+        syncFeatures = isExtended && length == 2U ? payload[1] : 0U;
         ConsoleRequestSync();
+    }
+    else if (type == CONSOLE_FRAME_MENU_REQUEST &&
+        (length == 1U || (length == 2U && payload[1] == CONSOLE_MENU_ALIGN)))
+    {
+        menuRequest = payload[0];
+        isMenuAlignRequested = length == 2U;
     }
     else if (type == CONSOLE_FRAME_PID_SET_V2 && (length == 6U || (length == 8U && isExtended)))
     {
@@ -248,7 +288,7 @@ static void ConsoleHandleFrame(uint8_t type, const uint8_t* payload, uint8_t len
         float value, effective = 0.0f;
         memcpy(&value, &payload[2], sizeof(value));
         uint32_t revision = EditorGetRevision();
-        ConsoleResult result = (payload[0] == parameterVehicle || (payload[0] >= parameterComplementary && payload[0] < parameterGroupCount)) && CarIsBusy() ? consoleBusy :
+        ConsoleResult result = (payload[0] == parameterVehicle || (payload[0] >= parameterComplementary && payload[0] < parameterRemoteRamp)) && CarIsBusy() ? consoleBusy :
             (EditorWrite(group, payload[1], value) ? consoleOk : consoleInvalid);
         if (result == consoleOk)
         {
@@ -282,7 +322,7 @@ static void ConsoleHandleFrame(uint8_t type, const uint8_t* payload, uint8_t len
 
 static void ConsoleRouteFrame(Serial* port, const ConsoleRxParser* parser)
 {
-    uint8_t isSync = parser->type == CONSOLE_FRAME_SYNC && parser->length == 1U &&
+    uint8_t isSync = parser->type == CONSOLE_FRAME_SYNC && (parser->length == 1U || parser->length == 2U) &&
         parser->payload[0] == CONSOLE_PROTOCOL_VERSION;
 
     if (port != consoleSerial)
@@ -290,6 +330,7 @@ static void ConsoleRouteFrame(Serial* port, const ConsoleRxParser* parser)
         if (!isSync || port != bluetooth.serial)
             return;
         consoleSerial = port;
+        menuRequest = 0;
         telemetryTick = TimerGetTick();
         telemetryScheduleTick = telemetryTick;
         BluetoothReset(&bluetooth);
@@ -431,11 +472,69 @@ static void ConsoleSendDirtyPage()
     }
 }
 
+static uint8_t ConsoleSendCheckedFrame(uint8_t* frame, uint8_t end)
+{
+    uint8_t i;
+    frame[3] = end - 4U;
+    frame[end] = 0;
+    for (i = 2; i < end; i++)
+        frame[end] ^= frame[i];
+    return SerialSendArray(consoleSerial, frame, end + 1U) == end + 1U;
+}
+
+static void ConsoleSendMenu()
+{
+    const MenuDisplay* display;
+    uint8_t frame[CONSOLE_MENU_FRAME_SIZE] = { CONSOLE_HEADER_0, CONSOLE_HEADER_1, CONSOLE_FRAME_MENU };
+    uint8_t end = 8;
+    uint8_t row;
+    uint8_t length;
+
+    if (!menuRequest || !MenuIsDisplayReady())
+        return;
+
+    display = MenuViewGetDisplay();
+    frame[4] = menuRequest;
+    frame[5] = (uint8_t)MenuGetPage();
+    frame[6] = (uint8_t)display->kind;
+    frame[7] = display->selected;
+    for (row = 0; row < OLED_PAGES; row++)
+    {
+        length = (uint8_t)strlen(display->lines[row]);
+        frame[end++] = length;
+        memcpy(&frame[end], display->lines[row], length);
+        end += length;
+    }
+    if (isMenuAlignRequested)
+        end += MenuReadNavigation(&frame[end]);
+    if (ConsoleSendCheckedFrame(frame, end))
+        menuRequest = 0;
+}
+
+static void ConsoleSendOLEDCheck()
+{
+    uint8_t frame[6U + OLED_PAGES * sizeof(uint32_t)] = { CONSOLE_HEADER_0, CONSOLE_HEADER_1, CONSOLE_FRAME_OLED_CHECK };
+    uint8_t page;
+    uint8_t column;
+    uint32_t hash;
+
+    frame[4] = menuRequest;
+    for (page = 0; page < OLED_PAGES; page++)
+    {
+        hash = 2166136261UL;
+        for (column = 0; column < OLED_WIDTH; column++)
+            hash = (hash ^ previousBuffer[page][column]) * 16777619UL;
+        memcpy(&frame[5U + page * sizeof(hash)], &hash, sizeof(hash));
+    }
+    if (ConsoleSendCheckedFrame(frame, sizeof(frame) - 1U))
+        menuRequest = 0;
+}
+
 static void ConsoleSendHardwareStatus()
 {
     const BoardHardwareStatus* status = BoardGetHardwareStatus();
     uint16_t mask = 0;
-    uint8_t frame[9];
+    uint8_t frame[14];
 
     if (status->oledFlag)
         mask |= (uint16_t)(1U << 0);
@@ -463,12 +562,19 @@ static void ConsoleSendHardwareStatus()
     frame[0] = CONSOLE_HEADER_0;
     frame[1] = CONSOLE_HEADER_1;
     frame[2] = CONSOLE_FRAME_HARDWARE;
-    frame[3] = 4U;
+    frame[3] = 9U;
     frame[4] = (uint8_t)(mask & 0xFFU);
     frame[5] = (uint8_t)((mask >> 8) & 0xFFU);
     frame[6] = mpu6050.diag;
     frame[7] = mpu6050.whoAmI;
-    frame[8] = (uint8_t)(frame[2] ^ frame[3] ^ frame[4] ^ frame[5] ^ frame[6] ^ frame[7]);
+    frame[8] = greyscale.initLines;
+    frame[9] = greyscale.pingStage;
+    frame[10] = greyscale.pingReply;
+    frame[11] = greyscale.versionStage;
+    frame[12] = greyscale.version;
+    frame[13] = 0;
+    for (uint8_t i = 2; i < 13; i++)
+        frame[13] ^= frame[i];
 
     if (SerialSendArray(consoleSerial, frame, sizeof(frame)) == sizeof(frame))
     {
@@ -530,7 +636,7 @@ static void ConsoleSendGoal(const TelemetryData* data)
     SerialSendArray(consoleSerial, frame, sizeof(frame));
 }
 
-static void ConsoleSendTelemetry(uint32_t period)
+static void ConsoleSendTelemetry(uint32_t period, uint8_t sendDiagnostics)
 {
     TelemetryData data;
     uint8_t frame[CONSOLE_TELEMETRY_EXT_SIZE + 5U];
@@ -572,7 +678,7 @@ static void ConsoleSendTelemetry(uint32_t period)
     frame[end] = checksum;
 
     SerialSendArray(consoleSerial, frame, (uint16_t)(end + 1U));
-    if (isExtended)
+    if (isExtended && sendDiagnostics)
     {
         ConsoleSendGoal(&data);
         if (now - reporterTick >= 500U)
@@ -638,6 +744,10 @@ static void ConsoleSendPID()
 
     for (groupId = 0; groupId < parameterGroupCount; groupId++)
     {
+        if (groupId == parameterPitchSource && !(syncFeatures & CONSOLE_SYNC_PITCH_SOURCE))
+            break;
+        if (groupId == parameterRemoteRamp && !(syncFeatures & CONSOLE_SYNC_REMOTE_RAMP))
+            break;
         const ParameterGroup* group = EditorConfigGet((ParameterGroupId)groupId);
         if (!group)
             continue;
@@ -658,6 +768,7 @@ static void ConsoleSendPID()
     if (SerialSendArray(consoleSerial, frame, (uint16_t)(5U + frame[3])) == (uint16_t)(5U + frame[3]))
     {
         isPidDirty = 0;
+        pidRevision = EditorGetRevision();
         pidTick = TimerGetTick();
     }
 }
@@ -825,6 +936,7 @@ uint8_t ConsoleInit(Serial* serial, const OLED* display)
     replyTail = 0;
     replyCount = 0;
     isExtended = 0;
+    syncFeatures = 0;
     telemetrySeq = 0;
     hardwareTick = TimerGetTick();
     pidTick = hardwareTick;
@@ -834,6 +946,7 @@ uint8_t ConsoleInit(Serial* serial, const OLED* display)
     reporterTick = hardwareTick - 500U;
     greyscaleTick = hardwareTick;
     tasksTick = hardwareTick;
+    menuRequest = 0;
 
     if (!TaskRegisterPriority(CONSOLE_PERIOD_MS, ConsoleTask, taskPriorityBackground))
         return 0;
@@ -869,9 +982,11 @@ void ConsoleTask()
     {
         consoleSerial = debugPort;
         isExtended = 0;
+        syncFeatures = 0;
         telemetryTick = now;
         telemetryScheduleTick = now;
         bluetoothRx.state = consoleRxHeader0;
+        menuRequest = 0;
         BluetoothReset(&bluetooth);
         ConsoleRequestSync();
     }
@@ -886,27 +1001,35 @@ void ConsoleTask()
         return;
     }
 
-    uint8_t isBluetooth = consoleSerial == bluetooth.serial;
-    uint32_t telemetryPeriod = isBluetooth ? CONSOLE_BLUETOOTH_TELEMETRY_MS : CONSOLE_TELEMETRY_PERIOD_MS;
-    uint32_t greyscalePeriod = isBluetooth ? CONSOLE_BLUETOOTH_GREYSCALE_MS : CONSOLE_GREYSCALE_PERIOD_MS;
-    uint32_t statusPeriod = isBluetooth ? CONSOLE_BLUETOOTH_STATUS_MS : CONSOLE_HW_PERIOD_MS;
-
-
-    if (isBluetooth && (consoleSerial->isTxActive || consoleSerial->txHead != consoleSerial->txTail))
-        return;
-
     now = TimerGetTick();
-    if (now - telemetryTick >= telemetryPeriod)
-        ConsoleSendTelemetry(telemetryPeriod);
-    else if (now - filterTick >= telemetryPeriod)
+    if (consoleSerial == bluetooth.serial)
+    {
+        if (consoleSerial->isTxActive || consoleSerial->txHead != consoleSerial->txTail)
+            return;
+        if (now - telemetryTick >= CONSOLE_BLUETOOTH_TELEMETRY_MS)
+            ConsoleSendTelemetry(CONSOLE_BLUETOOTH_TELEMETRY_MS, 0);
+        else if (menuRequest && MenuIsDisplayReady())
+            ConsoleSendMenu();
+        else if (isPidDirty || pidRevision != EditorGetRevision())
+            ConsoleSendPID();
+        else if (now - filterTick >= CONSOLE_BLUETOOTH_FILTER_MS)
+            ConsoleSendFilter();
+        return;
+    }
+
+    if (now - telemetryTick >= CONSOLE_TELEMETRY_PERIOD_MS)
+        ConsoleSendTelemetry(CONSOLE_TELEMETRY_PERIOD_MS, 1);
+    else if (menuRequest)
+        ConsoleSendOLEDCheck();
+    else if (now - filterTick >= CONSOLE_TELEMETRY_PERIOD_MS)
         ConsoleSendFilter();
-    else if (isHardwareDirty || now - hardwareTick >= statusPeriod)
+    else if (isHardwareDirty || now - hardwareTick >= CONSOLE_HW_PERIOD_MS)
         ConsoleSendHardwareStatus();
-    else if (isPidDirty || now - pidTick >= statusPeriod)
+    else if (isPidDirty || now - pidTick >= CONSOLE_HW_PERIOD_MS)
         ConsoleSendPID();
-    else if (isGreyscaleDirty || now - greyscaleTick >= greyscalePeriod)
+    else if (isGreyscaleDirty || now - greyscaleTick >= CONSOLE_GREYSCALE_PERIOD_MS)
         ConsoleSendGreyscale();
-    else if (isTasksDirty || now - tasksTick >= statusPeriod)
+    else if (isTasksDirty || now - tasksTick >= CONSOLE_HW_PERIOD_MS)
         ConsoleSendTasks();
     else
     {

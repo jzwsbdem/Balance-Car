@@ -175,8 +175,10 @@ static uint8_t ParameterWriteReplay(uint8_t group, uint8_t index, float value)
     return LogicReplaySetConfig(&cfg);
 }
 
-static float* ParameterRemoteValue(LogicRemoteConfig* cfg, uint8_t index)
+static float* ParameterRemoteValue(LogicRemoteConfig* cfg, uint8_t group, uint8_t index)
 {
+    if (group == parameterRemoteRamp)
+        return index == 0U ? &cfg->accel : &cfg->decel;
     if (index == 0U)
         return &cfg->maxSpeed;
     if (index == 1U)
@@ -188,8 +190,7 @@ static uint8_t ParameterReadRemote(uint8_t group, uint8_t index, float* value)
 {
     LogicRemoteConfig cfg = LogicRemoteGetConfig();
 
-    (void)group;
-    *value = *ParameterRemoteValue(&cfg, index);
+    *value = *ParameterRemoteValue(&cfg, group, index);
     return 1;
 }
 
@@ -197,8 +198,7 @@ static uint8_t ParameterWriteRemote(uint8_t group, uint8_t index, float value)
 {
     LogicRemoteConfig cfg = LogicRemoteGetConfig();
 
-    (void)group;
-    *ParameterRemoteValue(&cfg, index) = value;
+    *ParameterRemoteValue(&cfg, group, index) = value;
     return LogicRemoteSetConfig(&cfg);
 }
 
@@ -311,6 +311,24 @@ static uint8_t ParameterWriteFilter(uint8_t context, uint8_t index, float value)
     return AttitudeSetFilterConfig(&config);
 }
 
+static uint8_t ParameterReadPitchSource(uint8_t context, uint8_t index, float* value)
+{
+    *value = AttitudeGetPitchSource();
+    return context == parameterPitchSource && index == 0U;
+}
+
+static uint8_t ParameterWritePitchSource(uint8_t context, uint8_t index, float value)
+{
+    return context == parameterPitchSource && index == 0U &&
+        (value == pitchComplementary || value == pitchKalman || value == pitchMahony) &&
+        EstimatorSetPitchSource((PitchSource)value);
+}
+
+static const ParameterInfo pitchSourceItems[] =
+{
+    { "Pitch Source", 1.0f, pitchComplementary, pitchMahony, "0 Comp 1 KF 2 Mah" }
+};
+
 static const ParameterInfo complementaryItems[] =
 {
     { "Tau", 10.0f, 10.0f, 5000.0f, "ms" }
@@ -390,6 +408,11 @@ static const ParameterInfo remoteItems[] =
     { "Max turn", 0.1f, 0.5f, 3.0f, "rad/s" },
     { "Timeout", 0.1f, REMOTE_MIN_TIMEOUT_S, 5.0f, "s" }
 };
+static const ParameterInfo remoteRampItems[] =
+{
+    { "Accel", 0.05f, REMOTE_MIN_RAMP, REMOTE_MAX_RAMP, "m/s2" },
+    { "Decel", 0.05f, REMOTE_MIN_RAMP, REMOTE_MAX_RAMP, "m/s2" }
+};
 static const ParameterInfo steeringItems[] =
 {
     { "Kp", 0.05f, 0.0f, 20.0f, NULL }
@@ -400,6 +423,26 @@ static const ParameterInfo lineItems[] =
     { "Kd", 0.01f, 0.0f, 20.0f, NULL }
 };
 
+static uint8_t ParameterReadStartBoost(uint8_t context, uint8_t index, float* value)
+{
+    (void)context;
+    (void)index;
+    *value = BalanceGetStartBoost();
+    return 1;
+}
+
+static uint8_t ParameterWriteStartBoost(uint8_t context, uint8_t index, float value)
+{
+    (void)context;
+    (void)index;
+    return !CarIsBusy() && BalanceSetStartBoost(value);
+}
+
+static const ParameterInfo startBoostItems[] =
+{
+    { "Start Boost", 0.1f, 0.0f, BALANCE_MAX_START_BOOST, "%" }
+};
+
 static const ParameterGroup groups[parameterGroupCount] =
 {
     [parameterComplementary] = { complementaryItems, 1, parameterComplementary, ParameterReadFilter, ParameterWriteFilter },
@@ -407,6 +450,9 @@ static const ParameterGroup groups[parameterGroupCount] =
     [parameterKalman] = { kalmanItems, 3, parameterKalman, ParameterReadFilter, ParameterWriteFilter },
     [parameterMahony] = { mahonyItems, 2, parameterMahony, ParameterReadFilter, ParameterWriteFilter },
     [parameterReference] = { referenceItems, 2, parameterReference, ParameterReadFilter, ParameterWriteFilter },
+    [parameterStartBoost] = { startBoostItems, 1, parameterStartBoost, ParameterReadStartBoost, ParameterWriteStartBoost },
+    [parameterPitchSource] = { pitchSourceItems, 1, parameterPitchSource, ParameterReadPitchSource, ParameterWritePitchSource },
+    [parameterRemoteRamp] = { remoteRampItems, sizeof(remoteRampItems) / sizeof(remoteRampItems[0]), parameterRemoteRamp, ParameterReadRemote, ParameterWriteRemote },
     [parameterVehicle] = { vehicleItems, sizeof(vehicleItems) / sizeof(vehicleItems[0]), parameterVehicle, ParameterReadVehicle, ParameterWriteVehicle },
     [parameterPosition] = { positionItems, sizeof(positionItems) / sizeof(positionItems[0]), parameterPosition, ParameterReadGain, ParameterWriteGain },
     [parameterHoldLimit] = { holdLimitItems, sizeof(holdLimitItems) / sizeof(holdLimitItems[0]), parameterHoldLimit, ParameterReadHoldLimit, ParameterWriteHoldLimit },

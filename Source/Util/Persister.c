@@ -10,7 +10,10 @@
 #include <math.h>
 
 
-#define PARAMETER_FLASH_VERSION 4U
+#define PARAMETER_FLASH_VERSION 7U
+#define PARAMETER_V6_COUNT 41U
+#define PARAMETER_V5_COUNT 40U
+#define PARAMETER_V4_COUNT 39U
 #define PARAMETER_LEGACY_COUNT 24U
 
 static uint8_t isSaved;
@@ -86,11 +89,31 @@ uint8_t PersisterLoad()
     }
 
     uint8_t wasMigrated = version < PARAMETER_FLASH_VERSION;
-    uint32_t count = version <= 2U ? PARAMETER_LEGACY_COUNT : (version == 3U ? 29U : EDITOR_PARAMETER_COUNT);
+    uint32_t count = EDITOR_PARAMETER_COUNT;
+    if (version <= 2U)
+        count = PARAMETER_LEGACY_COUNT;
+    else if (version == 3U)
+        count = 29U;
+    else if (version == 4U)
+        count = PARAMETER_V4_COUNT;
+    else if (version == 5U)
+        count = PARAMETER_V5_COUNT;
+    else if (version == 6U)
+        count = PARAMETER_V6_COUNT;
     if (length != count * sizeof(float))
         goto invalid;
     for (uint32_t i = count; i < EDITOR_PARAMETER_COUNT; i++)
         values[i] = defaults[i];
+    if (version < 6U)
+        values[PARAMETER_V5_COUNT] = pitchComplementary;
+    if (version < 7U)
+    {
+        values[PARAMETER_V6_COUNT] = BALANCE_DEFAULT_ACCEL;
+        values[PARAMETER_V6_COUNT + 1U] = BALANCE_DEFAULT_DECEL;
+    }
+    if (values[PARAMETER_V5_COUNT] != pitchComplementary &&
+        values[PARAMETER_V5_COUNT] != pitchKalman && values[PARAMETER_V5_COUNT] != pitchMahony)
+        goto invalid;
     for (uint8_t id = 0; id < parameterGroupCount; id++)
     {
         const ParameterGroup* group = EditorConfigGet((ParameterGroupId)id);
@@ -137,6 +160,13 @@ uint8_t PersisterLoad()
             if (!EditorWrite(group, i, values[slot++]))
                 goto invalid;
     }
+    if (!BalanceSetStartBoost(version >= 5U ? values[PARAMETER_V4_COUNT] : 0.0f) ||
+        !EditorWrite(EditorConfigGet(parameterPitchSource), 0, values[PARAMETER_V5_COUNT]))
+        goto invalid;
+    const ParameterGroup* rampGroup = EditorConfigGet(parameterRemoteRamp);
+    if (!EditorWrite(rampGroup, 0, values[PARAMETER_V6_COUNT]) ||
+        !EditorWrite(rampGroup, 1, values[PARAMETER_V6_COUNT + 1U]))
+        goto invalid;
     isSaved = !wasMigrated;
     wasLoaded = 1;
     savedRevision = EditorGetRevision();

@@ -21,10 +21,10 @@
 #define BALANCE_DEFAULT_MID_PITCH_DEG (-4.5f)
 #define BALANCE_MAX_MID_PITCH_DEG 15.0f
 #define BALANCE_MAX_SPEED 0.4f
-#define BALANCE_MAX_ACCEL 0.8f
-#define BALANCE_MAX_DECEL 1.2f
 #define BALANCE_MAX_PITCH MATH_DEG2RAD(10.0f)
-#define BALANCE_MAX_DUTY 70.0f
+#define BALANCE_MAX_DUTY 75.0f
+#define BALANCE_BOOST_PEAK_DUTY 3.0f
+#define BALANCE_BOOST_END_DUTY 10.0f
 #define BALANCE_MAX_STEER_DUTY 12.0f
 #define BALANCE_SAFETY_TICKS (BALANCE_TIMEOUT_MS / BALANCE_PERIOD_MS + 1U)
 
@@ -34,6 +34,9 @@ static PID pitchPID;
 static BalanceData balanceData;
 static float midPitch = MATH_DEG2RAD(BALANCE_DEFAULT_MID_PITCH_DEG);
 static float commandSpeed;
+static float commandAccel;
+static float commandDecel;
+static float startBoost;
 static float commandSteering;
 static uint32_t controlTick;
 static uint32_t lastOutputCycle;
@@ -58,7 +61,7 @@ static float BalanceRampSpeed(float current, float target, float dt)
         return target;
 
     isDecelerating = (fabsf(target) < fabsf(current)) || (current * target < 0.0f);
-    maxStep = (isDecelerating ? BALANCE_MAX_DECEL : BALANCE_MAX_ACCEL) * dt;
+    maxStep = (isDecelerating ? commandDecel : commandAccel) * dt;
     if (delta > maxStep)
         return current + maxStep;
     if (delta < -maxStep)
@@ -77,6 +80,8 @@ static void BalanceReset()
         FLowPassReset(&pitchRateFilter, 0.0f);
     balanceData.filteredPitchRate = 0.0f;
     commandSpeed = 0.0f;
+    commandAccel = BALANCE_DEFAULT_ACCEL;
+    commandDecel = BALANCE_DEFAULT_DECEL;
     commandSteering = 0.0f;
     balanceData.targetSpeed = 0.0f;
     balanceData.targetPitch = midPitch;
@@ -246,7 +251,13 @@ uint8_t BalanceCoast()
 
 uint8_t BalanceSetSpeed(float speed)
 {
-    if (!isInitialized || !isfinite(speed) || balanceData.state != balanceRunning)
+    return BalanceSetSpeedWithRamp(speed, BALANCE_DEFAULT_ACCEL, BALANCE_DEFAULT_DECEL);
+}
+
+uint8_t BalanceSetSpeedWithRamp(float speed, float accel, float decel)
+{
+    if (!isInitialized || balanceData.state != balanceRunning || !isfinite(speed) ||
+        !isfinite(accel) || accel <= 0.0f || !isfinite(decel) || decel <= 0.0f)
         return 0;
 
     if (speed > BALANCE_MAX_SPEED)
@@ -254,6 +265,8 @@ uint8_t BalanceSetSpeed(float speed)
     if (speed < -BALANCE_MAX_SPEED)
         speed = -BALANCE_MAX_SPEED;
     commandSpeed = speed;
+    commandAccel = accel;
+    commandDecel = decel;
     return 1;
 }
 
@@ -281,6 +294,31 @@ uint8_t BalanceSetGains(BalanceLoop loop, float kp, float ki, float kd)
         case balancePitch: return ki == 0.0f && PIDSetGains(&pitchPID, kp, ki, kd);
         default: return 0;
     }
+}
+
+float BalanceGetStartBoost()
+{
+    return startBoost;
+}
+
+uint8_t BalanceSetStartBoost(float boost)
+{
+    if (!isfinite(boost) || boost < 0.0f || boost > BALANCE_MAX_START_BOOST ||
+        balanceData.state != balanceStopped || balanceData.isOutputEnabled)
+        return 0;
+    startBoost = boost;
+    return 1;
+}
+
+static float BalanceApplyStartBoost(float duty)
+{
+    float magnitude = fabsf(duty);
+    if (startBoost == 0.0f || magnitude == 0.0f || magnitude >= BALANCE_BOOST_END_DUTY)
+        return duty;
+
+    float scale = magnitude <= BALANCE_BOOST_PEAK_DUTY ? magnitude / BALANCE_BOOST_PEAK_DUTY :
+        (BALANCE_BOOST_END_DUTY - magnitude) / (BALANCE_BOOST_END_DUTY - BALANCE_BOOST_PEAK_DUTY);
+    return copysignf(fminf(magnitude + startBoost * scale, BALANCE_MAX_DUTY), duty);
 }
 
 uint8_t BalanceUpdate(const BalanceInput* input, float dt)
@@ -366,8 +404,8 @@ uint8_t BalanceUpdate(const BalanceInput* input, float dt)
 
     balanceData.balanceDuty = balanceDuty;
     balanceData.steeringDuty = steer;
-    balanceData.leftDuty = balanceDuty - steer;
-    balanceData.rightDuty = balanceDuty + steer;
+    balanceData.leftDuty = BalanceApplyStartBoost(balanceDuty - steer);
+    balanceData.rightDuty = BalanceApplyStartBoost(balanceDuty + steer);
     return 1;
 }
 

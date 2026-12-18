@@ -11,10 +11,12 @@
 #define ATTITUDE_ACCEL_TOLERANCE 0.2f
 
 #define ATTITUDE_CALIBRATION_SAMPLES 200U
+#define ATTITUDE_CALIBRATION_GRAVITY_ERROR 0.10f
 #define ATTITUDE_MAX_SAMPLE_MS 30U
 
 static const int8_t axisMap[3] = { 1, 2, 3 };
 static AttitudeData attitude;
+static PitchSource pitchSource = pitchComplementary;
 static AttitudeFilterConfig filterConfig =
 {
     .complementaryTau = 0.5f,
@@ -58,13 +60,13 @@ static void AttitudeInvalidate()
     isSampled = 0;
 }
 
-static uint8_t AttitudeCalibrateSample(const AttitudeInput* sample, uint8_t useReference)
+static uint8_t AttitudeCalibrateSample(const AttitudeInput* sample, float accelerationError)
 {
     float gyro[3] = { sample->gyroX, sample->gyroY, sample->gyroZ };
     float accel[3] = { sample->accelX, sample->accelY, sample->accelZ };
     uint8_t i;
 
-    if (!useReference)
+    if (!isfinite(accelerationError) || accelerationError > ATTITUDE_CALIBRATION_GRAVITY_ERROR)
     {
         calibrationCount = 0;
         return 0;
@@ -89,6 +91,11 @@ static uint8_t AttitudeCalibrateSample(const AttitudeInput* sample, uint8_t useR
     if (calibrationCount < ATTITUDE_CALIBRATION_SAMPLES)
         return 0;
 
+    if (fabsf(atan2f(calibrationAccel[0], hypotf(calibrationAccel[1], calibrationAccel[2]))) >= ATTITUDE_MAX_PITCH)
+    {
+        calibrationCount = 0;
+        return 0;
+    }
     for (i = 0; i < 3; i++)
         gyroBias[i] = gyroMean[i];
 
@@ -98,6 +105,7 @@ static uint8_t AttitudeCalibrateSample(const AttitudeInput* sample, uint8_t useR
 
 void AttitudeInit()
 {
+    pitchSource = pitchComplementary;
     isInitialized = 1;
     AttitudeCalibrate();
 }
@@ -145,9 +153,11 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     FComplementary nextPitch;
     uint32_t elapsed = 0;
     uint8_t useReference;
+    uint8_t isPitchValid = 1;
     float acceleration;
     float accelerationError;
     float referenceWeight;
+    uint8_t isCalibrationSample = 0;
     float rawPitch = 0.0f;
     float accelRoll = 0.0f;
     float accelPitch = 0.0f;
@@ -197,15 +207,24 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
         (filterConfig.referenceMaxError - accelerationError) /
         (filterConfig.referenceMaxError - filterConfig.referenceFullError), 0.0f, 1.0f) : 0.0f;
 
-    if (!attitude.isCalibrated && !AttitudeCalibrateSample(&sample, useReference))
-        return 0;
+    if (!attitude.isCalibrated)
+    {
+        if (!AttitudeCalibrateSample(&sample, accelerationError))
+            return 0;
+        isCalibrationSample = 1;
+    }
 
     sample.gyroX -= gyroBias[0];
     sample.gyroY -= gyroBias[1];
     sample.gyroZ -= gyroBias[2];
 
     rawPitch = atan2f(-sample.accelX, hypotf(sample.accelY, sample.accelZ));
-    if (useReference)
+    if (isCalibrationSample)
+    {
+        accelRoll = atan2f(calibrationAccel[1], calibrationAccel[2]);
+        accelPitch = atan2f(-calibrationAccel[0], hypotf(calibrationAccel[1], calibrationAccel[2]));
+    }
+    else if (useReference)
     {
         accelRoll = atan2f(sample.accelY, sample.accelZ);
         accelPitch = rawPitch;
@@ -216,7 +235,7 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     nextYaw = attitude.yaw;
     if (!rollFilter.isInitialized)
     {
-        if (!useReference || fabsf(accelPitch) >= ATTITUDE_MAX_PITCH)
+        if ((!isCalibrationSample && !useReference) || fabsf(accelPitch) >= ATTITUDE_MAX_PITCH)
             return 0;
 
         if (!FComplementaryInit(&nextRoll, filterConfig.complementaryTau, accelRoll) || !FComplementaryInit(&nextPitch, filterConfig.complementaryTau, accelPitch))
@@ -256,14 +275,14 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     pitchFilter = nextPitch;
 
     if (!kalmanPitchFilter.isInitialized)
-        attitude.isKalmanValid = useReference && FKalmanInit(&kalmanPitchFilter, accelPitch);
+        attitude.isKalmanValid = (isCalibrationSample || useReference) && FKalmanInit(&kalmanPitchFilter, accelPitch);
     else
         attitude.isKalmanValid = FKalmanUpdate(&kalmanPitchFilter, accelPitch, pitchRate, elapsed * 0.001f, useReference);
     if (!attitude.isKalmanValid)
         kalmanPitchFilter.isInitialized = 0;
 
     if (!mahonyFilter.isInitialized)
-        attitude.isMahonyValid = useReference && FMahonyInit(&mahonyFilter, accelRoll, accelPitch, nextYaw);
+        attitude.isMahonyValid = (isCalibrationSample || useReference) && FMahonyInit(&mahonyFilter, accelRoll, accelPitch, nextYaw);
     else
     {
         FMahonyInput mahonyInput =
@@ -283,7 +302,6 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     attitude.gyroY = sample.gyroY;
     attitude.gyroZ = sample.gyroZ;
     attitude.roll = rollFilter.angle;
-    attitude.pitch = pitchFilter.angle;
     attitude.yaw = nextYaw;
     attitude.rollRate = rollRate;
     attitude.pitchRate = pitchRate;
@@ -295,7 +313,39 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     attitude.mahonyPitch = mahonyFilter.pitch;
     attitude.mahonyYaw = mahonyFilter.yaw;
     attitude.lastTick = now;
-    attitude.isValid = 1;
+    switch (pitchSource)
+    {
+        case pitchKalman:
+            attitude.pitch = attitude.kalmanPitch;
+            isPitchValid = attitude.isKalmanValid;
+            break;
+        case pitchMahony:
+            attitude.pitch = attitude.mahonyPitch;
+            isPitchValid = attitude.isMahonyValid;
+            break;
+        default:
+            attitude.pitch = attitude.compPitch;
+            break;
+    }
+    attitude.isValid = isPitchValid && fabsf(attitude.pitch) < ATTITUDE_MAX_PITCH;
+    return attitude.isValid;
+}
+
+PitchSource AttitudeGetPitchSource()
+{
+    return pitchSource;
+}
+
+uint8_t AttitudeSetPitchSource(PitchSource source)
+{
+    if (!isInitialized || (uint32_t)source > pitchMahony)
+        return 0;
+
+    if (source != pitchSource)
+    {
+        pitchSource = source;
+        attitude.isValid = 0;
+    }
     return 1;
 }
 
@@ -344,7 +394,7 @@ uint8_t AttitudeSetFilterConfig(const AttitudeFilterConfig* config)
     {
         mahonyFilter.kp = config->mahonyKp;
         mahonyFilter.ki = config->mahonyKi;
-        attitude.isMahonyValid = attitude.isValid && FMahonyInit(&mahonyFilter, attitude.roll, attitude.pitch, attitude.yaw);
+        attitude.isMahonyValid = attitude.isValid && FMahonyInit(&mahonyFilter, attitude.roll, attitude.compPitch, attitude.yaw);
         attitude.mahonyRoll = mahonyFilter.roll;
         attitude.mahonyPitch = mahonyFilter.pitch;
         attitude.mahonyYaw = mahonyFilter.yaw;
