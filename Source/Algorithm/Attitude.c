@@ -13,10 +13,12 @@
 #define ATTITUDE_CALIBRATION_SAMPLES 200U
 #define ATTITUDE_CALIBRATION_GRAVITY_ERROR 0.10f
 #define ATTITUDE_MAX_SAMPLE_MS 30U
+#define ATTITUDE_PITCH_SWITCH_TAU 0.25f
 
 static const int8_t axisMap[3] = { 1, 2, 3 };
 static AttitudeData attitude;
 static PitchSource pitchSource = pitchComplementary;
+static float pitchOffset;
 static AttitudeFilterConfig filterConfig =
 {
     .complementaryTau = 0.5f,
@@ -47,8 +49,25 @@ static float AttitudeMapAxis(float x, float y, float z, int8_t axis)
     return axis > 0 ? values[axis - 1] : -values[-axis - 1];
 }
 
+static uint8_t AttitudeReadPitch(PitchSource source, float* pitch)
+{
+    switch (source)
+    {
+        case pitchKalman:
+            *pitch = attitude.kalmanPitch;
+            return attitude.isKalmanValid;
+        case pitchMahony:
+            *pitch = attitude.mahonyPitch;
+            return attitude.isMahonyValid;
+        default:
+            *pitch = attitude.compPitch;
+            return pitchFilter.isInitialized;
+    }
+}
+
 static void AttitudeInvalidate()
 {
+    pitchOffset = 0.0f;
     attitude.isValid = 0;
     attitude.isKalmanValid = 0;
     attitude.isMahonyValid = 0;
@@ -115,6 +134,7 @@ void AttitudeCalibrate()
     uint8_t i;
 
     attitude = (AttitudeData){0};
+    pitchOffset = 0.0f;
     rollFilter = (FComplementary){0};
     pitchFilter = (FComplementary){0};
     kalmanPitchFilter = (FKalman)
@@ -153,7 +173,6 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     FComplementary nextPitch;
     uint32_t elapsed = 0;
     uint8_t useReference;
-    uint8_t isPitchValid = 1;
     float acceleration;
     float accelerationError;
     float referenceWeight;
@@ -192,6 +211,7 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     attitude.isValid = 0;
     sampleTick = now;
     isSampled = 1;
+    dt = elapsed * 0.001f;
 
     sample.accelX = AttitudeMapAxis(input->accelX, input->accelY, input->accelZ, axisMap[0]);
     sample.accelY = AttitudeMapAxis(input->accelX, input->accelY, input->accelZ, axisMap[1]);
@@ -255,7 +275,6 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     }
     else
     {
-        dt = elapsed * 0.001f;
         sinRoll = sinf(rollFilter.angle);
         cosRoll = cosf(rollFilter.angle);
         cosPitch = cosf(pitchFilter.angle);
@@ -277,7 +296,7 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     if (!kalmanPitchFilter.isInitialized)
         attitude.isKalmanValid = (isCalibrationSample || useReference) && FKalmanInit(&kalmanPitchFilter, accelPitch);
     else
-        attitude.isKalmanValid = FKalmanUpdate(&kalmanPitchFilter, accelPitch, pitchRate, elapsed * 0.001f, useReference);
+        attitude.isKalmanValid = FKalmanUpdate(&kalmanPitchFilter, accelPitch, pitchRate, dt, useReference);
     if (!attitude.isKalmanValid)
         kalmanPitchFilter.isInitialized = 0;
 
@@ -290,7 +309,7 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
             sample.accelX, sample.accelY, sample.accelZ,
             sample.gyroX, sample.gyroY, sample.gyroZ
         };
-        attitude.isMahonyValid = FMahonyUpdate(&mahonyFilter, &mahonyInput, elapsed * 0.001f, referenceWeight);
+        attitude.isMahonyValid = FMahonyUpdate(&mahonyFilter, &mahonyInput, dt, referenceWeight);
     }
     if (!attitude.isMahonyValid)
         mahonyFilter.isInitialized = 0;
@@ -313,21 +332,9 @@ uint8_t AttitudeUpdate(const AttitudeInput* input, uint32_t now)
     attitude.mahonyPitch = mahonyFilter.pitch;
     attitude.mahonyYaw = mahonyFilter.yaw;
     attitude.lastTick = now;
-    switch (pitchSource)
-    {
-        case pitchKalman:
-            attitude.pitch = attitude.kalmanPitch;
-            isPitchValid = attitude.isKalmanValid;
-            break;
-        case pitchMahony:
-            attitude.pitch = attitude.mahonyPitch;
-            isPitchValid = attitude.isMahonyValid;
-            break;
-        default:
-            attitude.pitch = attitude.compPitch;
-            break;
-    }
-    attitude.isValid = isPitchValid && fabsf(attitude.pitch) < ATTITUDE_MAX_PITCH;
+    attitude.isValid = AttitudeReadPitch(pitchSource, &attitude.sourcePitch) && fabsf(attitude.sourcePitch) < ATTITUDE_MAX_PITCH;
+    pitchOffset *= ATTITUDE_PITCH_SWITCH_TAU / (ATTITUDE_PITCH_SWITCH_TAU + dt);
+    attitude.pitch = attitude.sourcePitch + pitchOffset;
     return attitude.isValid;
 }
 
@@ -338,13 +345,17 @@ PitchSource AttitudeGetPitchSource()
 
 uint8_t AttitudeSetPitchSource(PitchSource source)
 {
+    float nextPitch;
+
     if (!isInitialized || (uint32_t)source > pitchMahony)
         return 0;
 
     if (source != pitchSource)
     {
+        if (attitude.isValid && (!AttitudeReadPitch(source, &nextPitch) || !(fabsf(nextPitch) < ATTITUDE_MAX_PITCH)))
+            return 0;
+        pitchOffset = attitude.isValid ? attitude.pitch - nextPitch : 0.0f;
         pitchSource = source;
-        attitude.isValid = 0;
     }
     return 1;
 }
@@ -380,27 +391,11 @@ uint8_t AttitudeSetFilterConfig(const AttitudeFilterConfig* config)
 
     rollFilter.tau = config->complementaryTau;
     pitchFilter.tau = config->complementaryTau;
-    if (config->qAngle != filterConfig.qAngle || config->qBias != filterConfig.qBias || config->rAngle != filterConfig.rAngle)
-    {
-        kalmanPitchFilter.qAngle = config->qAngle;
-        kalmanPitchFilter.qBias = config->qBias;
-        kalmanPitchFilter.rAngle = config->rAngle;
-        attitude.isKalmanValid = attitude.isValid && FKalmanInit(&kalmanPitchFilter, attitude.pitch);
-        attitude.kalmanPitch = attitude.isKalmanValid ? kalmanPitchFilter.angle : 0.0f;
-        if (!attitude.isKalmanValid)
-            kalmanPitchFilter.isInitialized = 0;
-    }
-    if (config->mahonyKp != filterConfig.mahonyKp || config->mahonyKi != filterConfig.mahonyKi)
-    {
-        mahonyFilter.kp = config->mahonyKp;
-        mahonyFilter.ki = config->mahonyKi;
-        attitude.isMahonyValid = attitude.isValid && FMahonyInit(&mahonyFilter, attitude.roll, attitude.compPitch, attitude.yaw);
-        attitude.mahonyRoll = mahonyFilter.roll;
-        attitude.mahonyPitch = mahonyFilter.pitch;
-        attitude.mahonyYaw = mahonyFilter.yaw;
-        if (!attitude.isMahonyValid)
-            mahonyFilter.isInitialized = 0;
-    }
+    kalmanPitchFilter.qAngle = config->qAngle;
+    kalmanPitchFilter.qBias = config->qBias;
+    kalmanPitchFilter.rAngle = config->rAngle;
+    mahonyFilter.kp = config->mahonyKp;
+    mahonyFilter.ki = config->mahonyKi;
     filterConfig = *config;
     return 1;
 }

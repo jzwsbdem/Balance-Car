@@ -189,12 +189,12 @@ void CarInit()
     currentMode = carNone;
     ReporterInit();
     BoardInit();
-    IndicatorInit(&buzzer, &led1);
     CarCheckInit(BoardMotionInit(), ERR_SYS_HARDWARE_INIT, reporterObjectMotion);
     CarCheckInit(EstimatorInit(), ERR_SYS_MODULE_INIT, reporterObjectEstimator);
     CarCheckInit(MenuInit(), ERR_SYS_MODULE_INIT, reporterObjectMenu);
     CarCheckInit(ConsoleInit(&debugSerial, &oled), ERR_SYS_MODULE_INIT, reporterObjectConsole);
     CarCheckInit(BalanceInit(), ERR_SYS_MODULE_INIT, reporterObjectBalance);
+    CarCheckInit(IndicatorInit(&buzzer, &led1, &led2), ERR_SYS_TASK_REGISTER, reporterObjectNone);
     CarCheckInit(LogicHoldInit(), ERR_SYS_MODULE_INIT, reporterObjectHold);
     CarCheckInit(LogicLoop1Init(), ERR_SYS_MODULE_INIT, reporterObjectLoop1);
     CarCheckInit(LogicLoop2Init(), ERR_SYS_MODULE_INIT, reporterObjectLoop2);

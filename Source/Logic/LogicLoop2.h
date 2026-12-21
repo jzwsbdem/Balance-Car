@@ -54,6 +54,8 @@ typedef struct
     float arcSpeed;
     float brakeMargin;
     float laps;
+    float turnLead;
+    float goalDecel;
 }
 LogicLoop2Route;
 

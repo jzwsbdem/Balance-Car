@@ -1,11 +1,14 @@
 #include "Board.h"
 #include "Balance.h"
+#include "Indicator.h"
 #include "tim.h"
 
 void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef* handle)
 {
     if (handle == &htim6)
         BalanceSafetyTick();
+    else if (handle == &htim7)
+        IndicatorOnTimer();
 }
 
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef* handle)

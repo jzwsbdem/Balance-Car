@@ -1,7 +1,6 @@
 #include "EditorConfig.h"
 #include "Balance.h"
 #include "Attitude.h"
-#include "Car.h"
 #include "Estimator.h"
 #include "Anchor.h"
 #include "Steering.h"
@@ -10,6 +9,7 @@
 #include "LogicLoop2.h"
 #include "LogicReplay.h"
 #include "LogicRemote.h"
+#include <float.h>
 #include <stddef.h>
 
 typedef struct
@@ -92,8 +92,10 @@ static uint8_t ParameterWriteHoldLimit(uint8_t group, uint8_t index, float value
     return AnchorSetSpeedLimit(value);
 }
 
-static float* ParameterRouteValue(LogicLoop1Route* route, uint8_t index)
+static float* ParameterRouteValue(LogicLoop1Route* route, uint8_t group, uint8_t index)
 {
+    if (group == parameterLoop1GoalDecel)
+        return &route->goalDecel;
     if (index == 0U)
         return &route->straightSpeed;
     if (index == 1U)
@@ -105,8 +107,7 @@ static uint8_t ParameterReadRoute(uint8_t group, uint8_t index, float* value)
 {
     LogicLoop1Route route = LogicLoop1GetRoute();
 
-    (void)group;
-    *value = *ParameterRouteValue(&route, index);
+    *value = *ParameterRouteValue(&route, group, index);
     return 1;
 }
 
@@ -114,13 +115,16 @@ static uint8_t ParameterWriteRoute(uint8_t group, uint8_t index, float value)
 {
     LogicLoop1Route route = LogicLoop1GetRoute();
 
-    (void)group;
-    *ParameterRouteValue(&route, index) = value;
+    *ParameterRouteValue(&route, group, index) = value;
     return LogicLoop1SetRoute(&route);
 }
 
-static float* ParameterLoop2RouteValue(LogicLoop2Route* route, uint8_t index)
+static float* ParameterLoop2RouteValue(LogicLoop2Route* route, uint8_t group, uint8_t index)
 {
+    if (group == parameterLoop2GoalDecel)
+        return &route->goalDecel;
+    if (group == parameterLoop2TurnLead)
+        return &route->turnLead;
     if (index == 0U)
         return &route->straightSpeed;
     if (index == 1U)
@@ -134,8 +138,7 @@ static uint8_t ParameterReadLoop2Route(uint8_t group, uint8_t index, float* valu
 {
     LogicLoop2Route route = LogicLoop2GetRoute();
 
-    (void)group;
-    *value = *ParameterLoop2RouteValue(&route, index);
+    *value = *ParameterLoop2RouteValue(&route, group, index);
     return 1;
 }
 
@@ -143,8 +146,7 @@ static uint8_t ParameterWriteLoop2Route(uint8_t group, uint8_t index, float valu
 {
     LogicLoop2Route route = LogicLoop2GetRoute();
 
-    (void)group;
-    *ParameterLoop2RouteValue(&route, index) = value;
+    *ParameterLoop2RouteValue(&route, group, index) = value;
     return LogicLoop2SetRoute(&route);
 }
 
@@ -204,14 +206,27 @@ static uint8_t ParameterWriteRemote(uint8_t group, uint8_t index, float value)
 
 static uint8_t ParameterReadSteering(uint8_t context, uint8_t index, float* value)
 {
-    (void)index;
-    return context == parameterYaw ? SteeringGetSharedYawKp(value) : SteeringGetSharedRateKp(value);
+    if (context == parameterYaw)
+        return SteeringGetSharedYawKp(value);
+
+    PIDGains gains = SteeringGetSharedRateGains();
+    *value = context == parameterYawRate ? gains.kp : (index == 0U ? gains.ki : gains.kd);
+    return 1;
 }
 
 static uint8_t ParameterWriteSteering(uint8_t context, uint8_t index, float value)
 {
-    (void)index;
-    return context == parameterYaw ? SteeringSetSharedYawKp(value) : SteeringSetSharedRateKp(value);
+    if (context == parameterYaw)
+        return SteeringSetSharedYawKp(value);
+
+    PIDGains gains = SteeringGetSharedRateGains();
+    if (context == parameterYawRate)
+        gains.kp = value;
+    else if (index == 0U)
+        gains.ki = value;
+    else
+        gains.kd = value;
+    return SteeringSetSharedRateGains(gains);
 }
 
 static uint8_t ParameterReadTuning(uint8_t context, uint8_t index, float* value)
@@ -293,8 +308,6 @@ static uint8_t ParameterReadFilter(uint8_t context, uint8_t index, float* value)
 
 static uint8_t ParameterWriteFilter(uint8_t context, uint8_t index, float value)
 {
-    if (CarIsBusy())
-        return 0;
     if (context == parameterLowPass)
     {
         BalanceFilterConfig config = BalanceGetFilterConfig();
@@ -387,25 +400,33 @@ static const ParameterInfo routeItems[] =
 {
     { "Straight", 0.01f, 0.05f, 0.4f, "m/s" },
     { "Arc", 0.01f, 0.05f, 0.4f, "m/s" },
-    { "Brake dist", 0.01f, 0.0f, 0.5f, "m" }
+    { "Brake dist", 0.01f, 0.0f, FLT_MAX, "m" }
 };
 static const ParameterInfo loop2RouteItems[] =
 {
     { "Straight", 0.01f, 0.05f, 0.4f, "m/s" },
     { "Arc", 0.01f, 0.05f, 0.4f, "m/s" },
-    { "Brake dist", 0.01f, 0.0f, 0.5f, "m" },
+    { "Brake dist", 0.01f, 0.0f, FLT_MAX, "m" },
     { "Laps", 1.0f, 1.0f, 4.0f, NULL }
+};
+static const ParameterInfo turnLeadItems[] =
+{
+    { "Turn Lead", 0.01f, 0.0f, FLT_MAX, "m" }
+};
+static const ParameterInfo goalDecelItems[] =
+{
+    { "Goal Decel", 0.01f, 0.01f, FLT_MAX, "m/s2" }
 };
 static const ParameterInfo replayItems[] =
 {
     { "Speed", 0.01f, 0.05f, 0.4f, "m/s" },
     { "Lookahead", 0.01f, 0.10f, 0.35f, "m" },
-    { "Brake dist", 0.01f, 0.05f, 0.5f, "m" }
+    { "Brake dist", 0.01f, 0.0f, FLT_MAX, "m" }
 };
 static const ParameterInfo remoteItems[] =
 {
     { "RMax Speed", 0.01f, 0.05f, 0.4f, "m/s" },
-    { "Max turn", 0.1f, 0.5f, 3.0f, "rad/s" },
+    { "Max turn", 0.1f, 0.5f, FLT_MAX, "rad/s" },
     { "Timeout", 0.1f, REMOTE_MIN_TIMEOUT_S, 5.0f, "s" }
 };
 static const ParameterInfo remoteRampItems[] =
@@ -416,6 +437,11 @@ static const ParameterInfo remoteRampItems[] =
 static const ParameterInfo steeringItems[] =
 {
     { "Kp", 0.05f, 0.0f, 20.0f, NULL }
+};
+static const ParameterInfo yawRateExtraItems[] =
+{
+    { "Ki", 0.05f, 0.0f, 20.0f, NULL },
+    { "Kd", 0.01f, 0.0f, 5.0f, NULL }
 };
 static const ParameterInfo lineItems[] =
 {
@@ -435,12 +461,32 @@ static uint8_t ParameterWriteStartBoost(uint8_t context, uint8_t index, float va
 {
     (void)context;
     (void)index;
-    return !CarIsBusy() && BalanceSetStartBoost(value);
+    return BalanceSetStartBoost(value);
 }
 
 static const ParameterInfo startBoostItems[] =
 {
     { "Start Boost", 0.1f, 0.0f, BALANCE_MAX_START_BOOST, "%" }
+};
+
+static uint8_t ParameterReadSpeedFeedForward(uint8_t context, uint8_t index, float* value)
+{
+    (void)context;
+    (void)index;
+    *value = BalanceGetSpeedFeedForward();
+    return 1;
+}
+
+static uint8_t ParameterWriteSpeedFeedForward(uint8_t context, uint8_t index, float value)
+{
+    (void)context;
+    (void)index;
+    return BalanceSetSpeedFeedForward(value);
+}
+
+static const ParameterInfo speedFeedForwardItems[] =
+{
+    { "Gain", 2.0f, -BALANCE_MAX_SPEED_FF, BALANCE_MAX_SPEED_FF, "%/m/s" }
 };
 
 static const ParameterGroup groups[parameterGroupCount] =
@@ -461,8 +507,13 @@ static const ParameterGroup groups[parameterGroupCount] =
     [parameterLoop1Route] = { routeItems, sizeof(routeItems) / sizeof(routeItems[0]), parameterLoop1Route, ParameterReadRoute, ParameterWriteRoute },
     [parameterYaw] = { steeringItems, 1, parameterYaw, ParameterReadSteering, ParameterWriteSteering },
     [parameterYawRate] = { steeringItems, 1, parameterYawRate, ParameterReadSteering, ParameterWriteSteering },
+    [parameterYawRateExtra] = { yawRateExtraItems, 2, parameterYawRateExtra, ParameterReadSteering, ParameterWriteSteering },
     [parameterLineFollow] = { lineItems, trackerCorrectionGainCount, 0, ParameterReadTuning, ParameterWriteTuning },
     [parameterLoop2Route] = { loop2RouteItems, sizeof(loop2RouteItems) / sizeof(loop2RouteItems[0]), parameterLoop2Route, ParameterReadLoop2Route, ParameterWriteLoop2Route },
+    [parameterLoop2TurnLead] = { turnLeadItems, 1, parameterLoop2TurnLead, ParameterReadLoop2Route, ParameterWriteLoop2Route },
+    [parameterLoop1GoalDecel] = { goalDecelItems, 1, parameterLoop1GoalDecel, ParameterReadRoute, ParameterWriteRoute },
+    [parameterLoop2GoalDecel] = { goalDecelItems, 1, parameterLoop2GoalDecel, ParameterReadLoop2Route, ParameterWriteLoop2Route },
+    [parameterSpeedFeedForward] = { speedFeedForwardItems, 1, parameterSpeedFeedForward, ParameterReadSpeedFeedForward, ParameterWriteSpeedFeedForward },
     [parameterReplay] = { replayItems, sizeof(replayItems) / sizeof(replayItems[0]), parameterReplay, ParameterReadReplay, ParameterWriteReplay },
     [parameterRemote] = { remoteItems, sizeof(remoteItems) / sizeof(remoteItems[0]), parameterRemote, ParameterReadRemote, ParameterWriteRemote }
 };

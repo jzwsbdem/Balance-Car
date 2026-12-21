@@ -20,16 +20,14 @@
 #define LOOP1_LINE_CONFIRM_FRAMES 3U
 
 
-#define LOOP1_ENTRY_EARLY_M 0.15f
-#define LOOP1_ENTRY_LATE_M 0.15f
+#define LOOP1_ENTRY_SLOWDOWN_M 0.20f
+#define LOOP1_ENTRY_OFFSET_M 0.075f
 #define LOOP1_EXIT_EARLY_M 0.156637f
 #define LOOP1_EXIT_LATE_M 0.193363f
 #define LOOP1_EXIT_EARLY_DEG 15.0f
 #define LOOP1_EXIT_LATE_DEG 20.0f
 #define LOOP1_BRAKE_MARGIN 0.20f
 
-#define LOOP1_ENTRY_MIN (TRACK_STRAIGHT_LENGTH_M - LOOP1_ENTRY_EARLY_M)
-#define LOOP1_ENTRY_MAX (TRACK_STRAIGHT_LENGTH_M + LOOP1_ENTRY_LATE_M)
 #define LOOP1_EXIT_MIN_DIST (TRACK_ARC_LENGTH_M - LOOP1_EXIT_EARLY_M)
 #define LOOP1_EXIT_MAX_DIST (TRACK_ARC_LENGTH_M + LOOP1_EXIT_LATE_M)
 #define LOOP1_EXIT_MIN_YAW (TRACK_ARC_ANGLE_RAD - MATH_DEG2RAD(LOOP1_EXIT_EARLY_DEG))
@@ -43,7 +41,7 @@
 #define LOOP1_GOAL_YAW_TOLERANCE MATH_DEG2RAD(10.0f)
 #define LOOP1_TURN_SIGN (-1.0f)
 
-static LogicLoop1Route route = { LOOP1_SPEED_STRAIGHT, LOOP1_SPEED_ARC, LOOP1_BRAKE_MARGIN };
+static LogicLoop1Route route = { LOOP1_SPEED_STRAIGHT, LOOP1_SPEED_ARC, LOOP1_BRAKE_MARGIN, MOTION_DEFAULT_GOAL_DECEL };
 static LogicLoop1Data loopData;
 static Anchor anchor;
 static Tracker lineTrack;
@@ -55,9 +53,12 @@ static uint32_t lineTick;
 static float baseYaw;
 static float segmentStartPos;
 static float segmentStartYaw;
+static float entryLinePosition;
 static float lineCorrection;
 static uint8_t lineFrames;
+static uint8_t isEntryArmed;
 static MotionSettle settle;
+static MotionParking parking;
 static uint8_t isInitialized;
 
 static uint8_t LogicLoop1GreyReady(const GreyscaleData* grey, uint32_t now)
@@ -73,6 +74,7 @@ static void LogicLoop1EnterSegment(LogicLoop1State state, const EstimatorData* i
     loopData.segmentDistance = 0.0f;
     loopData.segmentYaw = 0.0f;
     lineFrames = 0;
+    isEntryArmed = 0;
     lineTick = now;
     lineCorrection = 0.0f;
     if (state != loop1SegAB)
@@ -112,8 +114,22 @@ static void LogicLoop1Brake(LogicLoop1Error error)
 
 static void LogicLoop1Command(float speed, float duty)
 {
-    if (!MotionCommand(speed, duty, &loopData.targetSpeed, &loopData.steeringDuty))
+    float decel = BALANCE_DEFAULT_DECEL;
+    if (loopData.state == loop1Stopping)
+    {
+        decel = MotionParkDecel(loopData.error == ERR_NONE ? route.goalDecel : MOTION_DEFAULT_GOAL_DECEL, BalanceGet());
+        duty = MotionParkSteering(loopData.steeringDuty);
+    }
+    else if (loopData.state == loop1SegDA && parking.brakeDistance > 0.0f)
+        decel = MotionParkDecel(route.goalDecel, BalanceGet());
+
+    if (!BalanceSetSpeedWithRamp(speed, BALANCE_DEFAULT_ACCEL, decel) || !BalanceSetSteering(duty))
+    {
         LogicLoop1BalanceFailed(ERR_L1_COMMAND);
+        return;
+    }
+    loopData.targetSpeed = speed;
+    loopData.steeringDuty = duty;
 }
 
 static void LogicLoop1UpdateLine(const GreyscaleData* grey)
@@ -133,7 +149,10 @@ uint8_t LogicLoop1SetRoute(const LogicLoop1Route* config)
 {
     if (!config)
         return 0;
-    if (!isfinite(config->straightSpeed) || config->straightSpeed < 0.05f || config->straightSpeed > 0.4f || !isfinite(config->arcSpeed) || config->arcSpeed < 0.05f || config->arcSpeed > 0.4f || !isfinite(config->brakeMargin) || config->brakeMargin < 0.0f || config->brakeMargin > 0.5f)
+    if (!isfinite(config->straightSpeed) || config->straightSpeed < 0.05f || config->straightSpeed > 0.4f ||
+        !isfinite(config->arcSpeed) || config->arcSpeed < 0.05f || config->arcSpeed > 0.4f ||
+        !isfinite(config->brakeMargin) || config->brakeMargin < 0.0f ||
+        !isfinite(config->goalDecel) || config->goalDecel < 0.01f)
         return 0;
 
     route = *config;
@@ -204,6 +223,7 @@ void LogicLoop1Start()
 
     loopData.isPositionSet = 0;
     TrackerReset(&lineTrack);
+    parking = (MotionParking){0};
     SteeringReset(&steering);
     greyFrame = grey->frame;
     startTick = now;
@@ -302,16 +322,21 @@ void LogicLoop1Task()
     {
         if (!loopData.isPositionSet)
         {
-            loopData.targetPosition = MotionCapturePosition(&anchor, input->odometry.position, now,
-                &loopData.isPositionSet);
+            loopData.targetPosition = MotionCapturePosition(&anchor, input->odometry.position, now, &loopData.isPositionSet);
         }
-        if (MotionIsSettled(&settle, input->odometry.speed, LOOP1_STOP_SPEED_EPS, now, LOOP1_SETTLE_MS))
+        if (!MotionHold(&anchor, input->odometry.position, now, &loopData.targetSpeed, &loopData.steeringDuty))
+            LogicLoop1BalanceFailed(ERR_L1_HOLD);
+        else if (MotionIsSettled(&settle, input->odometry.speed, LOOP1_STOP_SPEED_EPS, now, LOOP1_SETTLE_MS))
+        {
+            MotionCaptureHeading(&steering, input->attitude.yaw, now, &lastTick);
             loopData.state = loop1Ready;
+        }
+        return;
     }
 
-    if (loopData.state == loop1Waiting || loopData.state == loop1Ready || loopData.state == loop1Finished || loopData.state == loop1Fault)
+    if (loopData.state == loop1Ready || loopData.state == loop1Finished || loopData.state == loop1Fault)
     {
-        if (!MotionHold(&anchor, input->odometry.position, now, &loopData.targetSpeed, &loopData.steeringDuty))
+        if (!MotionHoldPose(&anchor, &steering, input, now, &lastTick, &loopData.targetSpeed, &loopData.steeringDuty))
             LogicLoop1BalanceFailed(ERR_L1_HOLD);
         return;
     }
@@ -332,14 +357,13 @@ void LogicLoop1Task()
             LogicLoop1Report(loopData.error);
         }
         LogicLoop1Command(0.0f, 0.0f);
-        if (loopData.isActive && MotionIsSettled(&settle, input->odometry.speed, LOOP1_STOP_SPEED_EPS, now, LOOP1_SETTLE_MS))
+        if (loopData.isActive && MotionParkIsSettled(&settle, input, LOOP1_STOP_SPEED_EPS, now, LOOP1_SETTLE_MS))
         {
             if (loopData.error == ERR_NONE &&
                 (loopData.goalError > LOOP1_GOAL_TOLERANCE_M || loopData.goalYawError > LOOP1_GOAL_YAW_TOLERANCE))
                 loopData.error = ERR_L1_GOAL;
             LogicLoop1Report(loopData.error);
-            loopData.targetPosition = MotionCapturePosition(&anchor, input->odometry.position, now,
-                &loopData.isPositionSet);
+            loopData.targetPosition = MotionCapturePose(&anchor, &steering, input, now, &lastTick, &loopData.isPositionSet);
             loopData.state = loopData.error == ERR_NONE ? loop1Finished : loop1Fault;
         }
         return;
@@ -377,22 +401,31 @@ void LogicLoop1Task()
     if (isStraight)
     {
         SteeringSetYawTarget(&steering, loopData.state == loop1SegAB ? baseYaw : baseYaw + LOOP1_TURN_SIGN * TRACK_ARC_ANGLE_RAD);
-        speed = dist >= TRACK_STRAIGHT_LENGTH_M - route.brakeMargin ? fminf(route.arcSpeed, route.straightSpeed) : route.straightSpeed;
-        if (dist > LOOP1_ENTRY_MAX)
-            LogicLoop1Brake(ERR_L1_ENTRY);
-        else if (isNewFrame)
+        speed = dist >= TRACK_STRAIGHT_LENGTH_M - LOOP1_ENTRY_SLOWDOWN_M ? fminf(route.arcSpeed, route.straightSpeed) : route.straightSpeed;
+        if (isNewFrame && lineFrames < LOOP1_LINE_CONFIRM_FRAMES)
         {
-            lineFrames = dist >= LOOP1_ENTRY_MIN && loopData.isLineDetected ? lineFrames + 1U : 0U;
-            if (lineFrames >= LOOP1_LINE_CONFIRM_FRAMES)
-                LogicLoop1EnterSegment(loopData.state == loop1SegAB ? loop1SegBC : loop1SegDA, input, now);
+            if (!loopData.isLineDetected)
+            {
+                isEntryArmed = 1;
+                lineFrames = 0;
+            }
+            else if (isEntryArmed)
+            {
+                if (!lineFrames)
+                    entryLinePosition = input->odometry.position;
+                lineFrames++;
+            }
         }
+        if (lineFrames >= LOOP1_LINE_CONFIRM_FRAMES && input->odometry.position - entryLinePosition >= LOOP1_ENTRY_OFFSET_M)
+            LogicLoop1EnterSegment(loopData.state == loop1SegAB ? loop1SegBC : loop1SegDA, input, now);
     }
     else
     {
         speed = route.arcSpeed;
         if (loopData.state == loop1SegDA)
         {
-            speed = MotionApproachSpeed(speed, TRACK_ARC_LENGTH_M - dist, route.brakeMargin, LOOP1_APPROACH_SPEED);
+            speed = MotionParkApproach(&parking, speed, input->odometry.speed, TRACK_ARC_LENGTH_M - dist,
+                route.brakeMargin, route.goalDecel, LOOP1_APPROACH_SPEED);
             SteeringSetYawRateTarget(&steering,
                 LOOP1_TURN_SIGN * MathClamp(balance->targetSpeed, 0.0f, speed) / TRACK_ARC_RADIUS_M + lineCorrection);
         }

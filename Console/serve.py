@@ -12,6 +12,37 @@ import uuid
 
 root = Path(__file__).resolve().parent
 
+def motion_command(data, state):
+    latest = state.get('latest') or {}
+    if latest.get('mode') != 5 or latest.get('balState') != 2 or latest.get('error') != 0:
+        raise ValueError('Mode 5 must be balancing without a fault')
+    throttle = data.get('throttle')
+    if type(throttle) is not int or abs(throttle) > 100:
+        raise ValueError('Use a single integer throttle from -100 to 100 for the full run')
+    if 'segments' in data and ('turn' in data or 'durationMs' in data):
+        raise ValueError('Specify turn and durationMs inside segments only')
+    raw = data.get('segments', [data])
+    if not isinstance(raw, list) or not 1 <= len(raw) <= 20:
+        raise ValueError('Provide 1–20 motion segments')
+    segments = []
+    total = 0
+    for item in raw:
+        if not isinstance(item, dict) or not all(type(item.get(k)) is int for k in ('turn', 'durationMs')):
+            raise ValueError('Each steering segment requires integer turn and durationMs')
+        if 'segments' in data and set(item) != {'turn', 'durationMs'}:
+            raise ValueError('Only steering may change during a run')
+        if abs(item['turn']) > 100 or item['durationMs'] < 200:
+            raise ValueError('Use ±100% or less per axis and at least 200 ms per segment')
+        total += item['durationMs']
+        segments.append({'turn': item['turn'], 'durationMs': item['durationMs']})
+    if total > 4000 or not (throttle or any(s['turn'] for s in segments)):
+        raise ValueError('Use at most 4000 ms total and include motion')
+    if ('segments' in data or total > 1500) and state.get('motionVersion') != 3:
+        raise ValueError('Reload Console before using long or multi-stage tests')
+    if 'segments' not in data:
+        return {'kind': 'motion', 'throttle': throttle, **segments[0]}
+    return {'kind': 'motion', 'throttle': throttle, 'segments': segments, 'durationMs': total}
+
 class Bridge:
     def __init__(self):
         self.token = secrets.token_urlsafe(32)
@@ -118,32 +149,48 @@ class Handler(SimpleHTTPRequestHandler):
                 for candidate in bridge.commands:
                     if candidate['status'] == 'Queued' and candidate['sessionId'] == session:
                         candidate['status'] = 'Dispatched'
+                        if candidate.get('kind') == 'motion':
+                            candidate['startBy'] = min(candidate['expiresAt'], time.time() * 1000 + 1000)
+                            candidate['expiresAt'] = time.time() * 1000 + candidate['durationMs'] + 2500
+                        else:
+                            # Allow two write/readback cycles per item after dispatch.
+                            count = len(candidate['changes']) if candidate.get('kind') == 'batch' else 1
+                            candidate['expiresAt'] = time.time() * 1000 + 1000 + count * 6500
                         command = candidate
                         break
             self.json_response(200, {'command': command})
-        elif self.path == '/api/pid/commands':
+        elif self.path in ('/api/pid/commands', '/api/pid/motion'):
             if not bridge.active() or bridge.state.get('busy'):
                 self.json_response(409, {'error': 'Analysis paused, device stale, or editor busy'})
                 return
             if any(command['status'] in ('Queued', 'Dispatched') for command in bridge.commands):
                 self.json_response(409, {'error': 'Wait for the pending command result'})
                 return
-            group, index, value = data.get('group'), data.get('index'), data.get('value')
-            if type(group) is not int or type(index) is not int or group not in (0, 2, 3, 5, 6, 7):
-                raise ValueError('Only PID groups are writable')
-            parameter = next((p for p in bridge.state.get('parameters', []) if p['group'] == group and p['index'] == index), None)
-            if not parameter or type(value) not in (float, int) or not math.isfinite(value):
-                raise ValueError('Invalid parameter')
-            before = parameter.get('value')
-            if before is None or not parameter['min'] <= value <= parameter['max']:
-                raise ValueError('Parameter out of range')
-            limit = max(abs(before) * 0.1, min(parameter['step'], 0.01))
-            if abs(value - before) > limit + 0.000001:
-                raise ValueError('Adjustment exceeds the 10% step limit')
             reason = data.get('reason', '')
             if not isinstance(reason, str) or not reason.strip() or len(reason) > 500:
                 raise ValueError('Adjustment reason required (1-500 characters)')
-            command = {'id': str(uuid.uuid4()), 'sessionId': bridge.state['sessionId'], 'group': group, 'index': index, 'value': value, 'expected': before, 'reason': reason, 'expiresAt': time.time() * 1000 + 5000, 'status': 'Queued'}
+            if self.path == '/api/pid/motion':
+                command = motion_command(data, bridge.state)
+            else:
+                parameters = {(p['group'], p['index']): p for p in bridge.state.get('parameters', [])}
+                changes = data.get('changes', [data])
+                if not isinstance(changes, list) or not 1 <= len(changes) <= len(parameters):
+                    raise ValueError('Provide a nonempty list of distinct parameters')
+                writes = []
+                for item in changes:
+                    if not isinstance(item, dict):
+                        raise ValueError('Parameter object required')
+                    group, index, value = item.get('group'), item.get('index'), item.get('value')
+                    if type(group) is not int or type(index) is not int:
+                        raise ValueError('Invalid parameter')
+                    parameter = parameters.pop((group, index), None)
+                    if not parameter or parameter.get('value') is None:
+                        raise ValueError('Unknown, unavailable or duplicate parameter')
+                    if type(value) not in (float, int) or not parameter['min'] <= value <= parameter['max']:
+                        raise ValueError('Parameter outside editor range')
+                    writes.append({'group': group, 'index': index, 'value': value, 'expected': parameter['value']})
+                command = {'kind': 'batch', 'changes': writes} if 'changes' in data else writes[0]
+            command.update(id=str(uuid.uuid4()), sessionId=bridge.state['sessionId'], reason=reason, expiresAt=time.time() * 1000 + 5000, status='Queued')
             bridge.commands.append(command)
             self.json_response(202, command)
         else:

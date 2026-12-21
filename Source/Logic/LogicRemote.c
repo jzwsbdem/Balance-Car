@@ -17,6 +17,8 @@
 #define REMOTE_DEFAULT_TIMEOUT 0.50f
 #define REMOTE_DEADZONE 0.05f
 #define REMOTE_STOP_SPEED_EPS 0.03f
+#define REMOTE_YAW_BRAKE_DEADBAND 0.20f
+#define REMOTE_STOP_YAW_RATE_EPS 0.25f
 
 static LogicRemoteConfig config =
 {
@@ -77,7 +79,7 @@ uint8_t LogicRemoteSetConfig(const LogicRemoteConfig* next)
     if (!next)
         return 0;
     if (!isfinite(next->maxSpeed) || next->maxSpeed < 0.05f || next->maxSpeed > 0.4f ||
-        !isfinite(next->maxYawRate) || next->maxYawRate < 0.5f || next->maxYawRate > 3.0f ||
+        !isfinite(next->maxYawRate) || next->maxYawRate < 0.5f ||
         !isfinite(next->timeout) || next->timeout < REMOTE_MIN_TIMEOUT_S || next->timeout > 5.0f ||
         !isfinite(next->accel) || next->accel < REMOTE_MIN_RAMP || next->accel > REMOTE_MAX_RAMP ||
         !isfinite(next->decel) || next->decel < REMOTE_MIN_RAMP || next->decel > REMOTE_MAX_RAMP)
@@ -177,7 +179,7 @@ static void LogicRemoteInput(LogicRemoteSource source, float throttle, float tur
         else
         {
             if (isHorn)
-                IndicatorTrigger(REMOTE_CUE_MS);
+                IndicatorBeep(REMOTE_CUE_MS);
             return;
         }
     }
@@ -192,7 +194,7 @@ static void LogicRemoteInput(LogicRemoteSource source, float throttle, float tur
         remoteData.lastCommandTick = tick;
     }
     if (isHorn)
-        IndicatorTrigger(REMOTE_CUE_MS);
+        IndicatorBeep(REMOTE_CUE_MS);
 }
 
 void LogicRemoteSetInput(float throttle, float turn, uint8_t isHorn)
@@ -262,10 +264,9 @@ void LogicRemoteTask()
     {
         isSettled = 0;
         settle.isTiming = 0;
-        SteeringSetYawRateTarget(&steering, turn * config.maxYawRate);
         steerInput.yaw = input->attitude.yaw;
         steerInput.yawRate = input->attitude.yawRate;
-        if (!SteeringUpdate(&steering, &steerInput, dt))
+        if (!SteeringSetYawRateCommand(&steering, turn * config.maxYawRate) || !SteeringUpdate(&steering, &steerInput, dt))
             LogicRemoteBalanceFailed(ERR_REM_STEERING);
         else
             LogicRemoteCommand(throttle * config.maxSpeed, steering.data.outputDuty);
@@ -274,11 +275,33 @@ void LogicRemoteTask()
 
     if (!isSettled)
     {
-        SteeringReset(&steering);
+        float steeringDuty = 0.0f;
+        if (fabsf(input->attitude.yawRate) > REMOTE_STOP_YAW_RATE_EPS)
+            settle.isTiming = 0;
         isSettled = MotionIsSettled(&settle, input->odometry.speed, REMOTE_STOP_SPEED_EPS, now, REMOTE_SETTLE_MS);
+        if (isSettled || fabsf(input->attitude.yawRate) <= REMOTE_YAW_BRAKE_DEADBAND)
+        {
+            SteeringReset(&steering);
+        }
+        else
+        {
+            float yawRate = input->attitude.yawRate;
+            steerInput.yaw = input->attitude.yaw;
+            steerInput.yawRate = copysignf(fabsf(yawRate) - REMOTE_YAW_BRAKE_DEADBAND, yawRate);
+            if (!SteeringSetYawRateBrake(&steering) || !SteeringUpdate(&steering, &steerInput, dt))
+            {
+                LogicRemoteBalanceFailed(ERR_REM_STEERING);
+                return;
+            }
+            steeringDuty = steering.data.outputDuty;
+        }
+        if (isSettled && remoteData.source != remoteSourceNone)
+            LogicRemoteReleaseInput();
+        LogicRemoteCommand(0.0f, steeringDuty);
+        return;
     }
 
-    if (isSettled && remoteData.source != remoteSourceNone)
+    if (remoteData.source != remoteSourceNone)
         LogicRemoteReleaseInput();
 
     LogicRemoteCommand(0.0f, 0.0f);

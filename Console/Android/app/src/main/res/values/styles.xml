@@ -1,0 +1,9 @@
+<resources>
+    <style name="ConsoleTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#FF8C00</item>
+        <item name="android:colorBackground">#0E0B08</item>
+        <item name="android:windowBackground">#070605</item>
+        <item name="android:statusBarColor">#070605</item>
+        <item name="android:navigationBarColor">#070605</item>
+    </style>
+</resources>

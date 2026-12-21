@@ -1,0 +1,58 @@
+:root{color-scheme:dark;font:12px var(--mono)}
+*{box-sizing:border-box}
+body{margin:0;height:100vh;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:6px;padding:6px;background:var(--bg);color:var(--text);background-image:linear-gradient(rgba(255,140,0,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,140,0,.025) 1px,transparent 1px);background-size:24px 24px}
+button,select,input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--border);border-radius:0}
+button,select{min-height:34px;padding:4px 8px;font-weight:700}
+button{letter-spacing:.5px}
+button:disabled{opacity:.35}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:1px solid var(--accent);outline-offset:1px}
+button:active:not(:disabled),button[aria-pressed=true],.accent{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.danger{background:rgba(255,59,48,.16);border-color:var(--danger);color:#ff8a80}
+.error{color:var(--danger)}
+header,.heading,.tools{display:flex;align-items:center;gap:6px}
+header{padding:4px 8px;background:var(--panel);border:1px solid var(--border)}
+header strong{margin-right:auto;color:var(--accent-bright);letter-spacing:.8px}
+.brand-tag{background:var(--accent);color:var(--bg);font-weight:700;padding:2px 5px;letter-spacing:1px}
+header span,.small{font-size:11px;color:var(--muted)}
+header .brand-tag{color:var(--bg)}
+main{display:grid;grid-template-columns:minmax(0,65fr) minmax(0,35fr);gap:6px;min-height:0}
+.panel,dialog{background:var(--panel);border:1px solid var(--border);border-radius:0;min-width:0}
+.panel{padding:6px;display:flex;flex-direction:column;gap:4px;min-height:0;overflow:hidden}
+.heading{justify-content:space-between;font-size:11px;background:var(--panel-alt);border-bottom:1px solid var(--border);padding:3px 6px;flex-shrink:0}
+.panel>.heading{margin:-6px -6px 0}
+.heading strong{color:var(--accent);letter-spacing:.8px}
+.heading button,.heading select,.keys button{font-size:11px;padding-inline:5px}
+#scope{flex:1;min-height:0;width:100%}
+.legend{display:flex;flex-wrap:wrap;gap:2px 8px;font-size:10px}
+.legend-item{display:inline-flex;align-items:center;gap:3px}
+.legend-item.dimmed,.legend-item.hidden-ch{opacity:.42}
+.legend .swatch{display:inline-block;width:7px;height:7px}
+.oledBody{flex:1;min-height:0;display:grid;place-items:center;container-type:size}
+#oled{width:100%;width:min(100cqw,200cqh);aspect-ratio:2/1;background:#000;image-rendering:pixelated;outline:1px solid var(--accent);outline-offset:-1px}
+.keys,nav{display:grid;gap:4px;grid-template-columns:repeat(4,minmax(0,1fr))}
+nav{grid-template-columns:repeat(3,minmax(0,1fr))}
+nav button{min-height:44px}
+.result{border:0;height:14px;min-height:14px;padding:0;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px}
+dialog{color:var(--text);max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);padding:10px;margin:auto;overflow:auto;border-color:var(--accent)}
+dialog>.heading{margin:-10px -10px 8px}
+dialog::backdrop{background:#0009}
+.editor{width:680px}
+.system{width:450px}
+.pad{width:760px}
+.parameters{margin-top:6px}
+.parameter{display:grid;grid-template-columns:minmax(0,1fr) minmax(85px,112px);gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--border)}
+.parameter input{padding:6px;width:100%}
+.parameter input.dirty{border-color:var(--accent)}
+output{color:var(--muted)}
+.sticks{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;text-align:center}
+.stick{position:relative;height:clamp(95px,50dvh,230px);border:1px solid var(--border);background:rgba(255,140,0,.05);touch-action:none}
+.stick::before{content:"";position:absolute;background:var(--accent-dim);pointer-events:none}
+.throttle::before{inset:16px calc(50% - 1px)}
+.steering::before{inset:calc(50% - 1px) 16px}
+.stick.active{border-color:var(--accent);box-shadow:inset 0 0 12px var(--accent-dim)}
+.knob{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:36px;height:36px;border:2px solid var(--accent);background:var(--panel-alt);pointer-events:none}
+.padTools{display:grid;gap:8px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:5px 14px}
+.systemStatus{grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr)}
+.systemStatus dt{color:var(--muted);font-size:11px}
+dd{margin:0}

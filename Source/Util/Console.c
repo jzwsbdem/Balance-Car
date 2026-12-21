@@ -55,6 +55,10 @@
 #define CONSOLE_FRAME_SYNC 0x11U
 #define CONSOLE_SYNC_PITCH_SOURCE 0x01U
 #define CONSOLE_SYNC_REMOTE_RAMP 0x02U
+#define CONSOLE_SYNC_YAW_RATE_EXTRA 0x04U
+#define CONSOLE_SYNC_TURN_LEAD 0x08U
+#define CONSOLE_SYNC_GOAL_DECEL 0x10U
+#define CONSOLE_SYNC_SPEED_FF 0x20U
 #define CONSOLE_FRAME_PID_SET_V2 0x14U
 #define CONSOLE_FRAME_CMD 0x13U
 #define CONSOLE_FRAME_REMOTE 0x15U
@@ -288,8 +292,7 @@ static void ConsoleHandleFrame(uint8_t type, const uint8_t* payload, uint8_t len
         float value, effective = 0.0f;
         memcpy(&value, &payload[2], sizeof(value));
         uint32_t revision = EditorGetRevision();
-        ConsoleResult result = (payload[0] == parameterVehicle || (payload[0] >= parameterComplementary && payload[0] < parameterRemoteRamp)) && CarIsBusy() ? consoleBusy :
-            (EditorWrite(group, payload[1], value) ? consoleOk : consoleInvalid);
+        ConsoleResult result = EditorWrite(group, payload[1], value) ? consoleOk : consoleInvalid;
         if (result == consoleOk)
         {
             MenuRequestRedraw();
@@ -747,6 +750,14 @@ static void ConsoleSendPID()
         if (groupId == parameterPitchSource && !(syncFeatures & CONSOLE_SYNC_PITCH_SOURCE))
             break;
         if (groupId == parameterRemoteRamp && !(syncFeatures & CONSOLE_SYNC_REMOTE_RAMP))
+            break;
+        if (groupId == parameterYawRateExtra && !(syncFeatures & CONSOLE_SYNC_YAW_RATE_EXTRA))
+            break;
+        if (groupId == parameterLoop2TurnLead && !(syncFeatures & CONSOLE_SYNC_TURN_LEAD))
+            break;
+        if (groupId == parameterLoop1GoalDecel && !(syncFeatures & CONSOLE_SYNC_GOAL_DECEL))
+            break;
+        if (groupId == parameterSpeedFeedForward && !(syncFeatures & CONSOLE_SYNC_SPEED_FF))
             break;
         const ParameterGroup* group = EditorConfigGet((ParameterGroupId)groupId);
         if (!group)

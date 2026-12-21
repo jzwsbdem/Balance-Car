@@ -10,7 +10,11 @@
 #include <math.h>
 
 
-#define PARAMETER_FLASH_VERSION 7U
+#define PARAMETER_FLASH_VERSION 11U
+#define PARAMETER_V10_COUNT 48U
+#define PARAMETER_V9_COUNT 46U
+#define PARAMETER_V8_COUNT 45U
+#define PARAMETER_V7_COUNT 43U
 #define PARAMETER_V6_COUNT 41U
 #define PARAMETER_V5_COUNT 40U
 #define PARAMETER_V4_COUNT 39U
@@ -100,6 +104,14 @@ uint8_t PersisterLoad()
         count = PARAMETER_V5_COUNT;
     else if (version == 6U)
         count = PARAMETER_V6_COUNT;
+    else if (version == 7U)
+        count = PARAMETER_V7_COUNT;
+    else if (version == 8U)
+        count = PARAMETER_V8_COUNT;
+    else if (version == 9U)
+        count = PARAMETER_V9_COUNT;
+    else if (version == 10U)
+        count = PARAMETER_V10_COUNT;
     if (length != count * sizeof(float))
         goto invalid;
     for (uint32_t i = count; i < EDITOR_PARAMETER_COUNT; i++)
@@ -110,6 +122,11 @@ uint8_t PersisterLoad()
     {
         values[PARAMETER_V6_COUNT] = BALANCE_DEFAULT_ACCEL;
         values[PARAMETER_V6_COUNT + 1U] = BALANCE_DEFAULT_DECEL;
+    }
+    if (version < 8U)
+    {
+        values[PARAMETER_V7_COUNT] = 0.0f;
+        values[PARAMETER_V7_COUNT + 1U] = 0.0f;
     }
     if (values[PARAMETER_V5_COUNT] != pitchComplementary &&
         values[PARAMETER_V5_COUNT] != pitchKalman && values[PARAMETER_V5_COUNT] != pitchMahony)
@@ -166,6 +183,14 @@ uint8_t PersisterLoad()
     const ParameterGroup* rampGroup = EditorConfigGet(parameterRemoteRamp);
     if (!EditorWrite(rampGroup, 0, values[PARAMETER_V6_COUNT]) ||
         !EditorWrite(rampGroup, 1, values[PARAMETER_V6_COUNT + 1U]))
+        goto invalid;
+    const ParameterGroup* yawRateGroup = EditorConfigGet(parameterYawRateExtra);
+    if (!EditorWrite(yawRateGroup, 0, values[PARAMETER_V7_COUNT]) ||
+        !EditorWrite(yawRateGroup, 1, values[PARAMETER_V7_COUNT + 1U]) ||
+        !EditorWrite(EditorConfigGet(parameterLoop2TurnLead), 0, values[PARAMETER_V8_COUNT]) ||
+        !EditorWrite(EditorConfigGet(parameterLoop1GoalDecel), 0, values[PARAMETER_V9_COUNT]) ||
+        !EditorWrite(EditorConfigGet(parameterLoop2GoalDecel), 0, values[PARAMETER_V9_COUNT + 1U]) ||
+        !EditorWrite(EditorConfigGet(parameterSpeedFeedForward), 0, values[PARAMETER_V10_COUNT]))
         goto invalid;
     isSaved = !wasMigrated;
     wasLoaded = 1;

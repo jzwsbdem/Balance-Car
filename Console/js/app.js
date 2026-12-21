@@ -513,6 +513,7 @@
     if (!drafts.has(row)) input.value = value.toFixed(3);
   }
 
+  let pendingPidReadback = null;
   function handlePID(payload) {
     const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
     const needsRefresh = !isPidReady || parameterBytes !== payload.byteLength;
@@ -531,6 +532,7 @@
       isPidReady = true;
       updateEditor();
     }
+    pendingPidReadback?.(true);
     if (link.isConnected && transportSelect.value === "ble") oled.showMenu(oledMenu.view());
   }
 
@@ -614,7 +616,7 @@
       updateHardwareUI(mask, mpuDiag, mpuWhoAmI);
       return;
     }
-    if (type === Protocol.FRAME_PID_V2 && (len === 39 * 4 || len === 40 * 4 || len === 41 * 4 || len === pidRows.length * 4)) {
+    if (type === Protocol.FRAME_PID_V2 && [156, 160, 164, 172, 180, 184, 192, 196].includes(len)) {
       handlePID(payload);
       return;
     }
@@ -671,6 +673,7 @@
   }
 
   function resetDeviceSession(reason) {
+    pendingPidReadback?.(false);
     parameterBytes = 0;
     autoPid.setEnabled(false);
     commandSequence++;
@@ -793,21 +796,19 @@
   }), async command => {
     if (!canWrite || !isPidReady || lastTelemetryAt === null || performance.now() - lastTelemetryAt > LINK_TIMEOUT_MS) throw new Error("Device unavailable");
     if (isApplying || isSaving || drafts.size) throw new Error("Editor is busy or has local drafts");
-    if (![0, 2, 3, 5, 6, 7].includes(command.group)) throw new Error("Only PID groups can be adjusted");
+    if (command.kind === "motion") return runAnalysisMotion(command);
     const row = pidRows.find(row => Number(row.dataset.loop) === command.group && Number(row.dataset.idx) === command.index);
     if (!row) throw new Error("Unknown parameter");
     const before = Number(row.dataset.deviceValue);
     const value = command.value;
-    if (!Number.isFinite(value) || !Number.isFinite(before) || value < Number(row.dataset.min) || value > Number(row.dataset.max)) throw new Error("Invalid parameter value");
+    if (!Number.isFinite(Math.fround(value)) || !Number.isFinite(before)) throw new Error("Invalid parameter value");
     if (Math.abs(before - command.expected) > 0.00001) throw new Error("Parameter changed since request");
-    const limit = Math.max(Math.abs(before) * 0.1, Math.min(Number(row.dataset.step), 0.01));
-    if (Math.abs(value - before) > limit + 0.000001) throw new Error("Adjustment exceeds the 10% step limit");
     isApplying = true;
     updateEditor();
     try {
       const result = await sendPID(row, value, "AUTO PID", command.reason);
       showEffective(row, result.effective);
-      return {status: result.code === 0 ? "Confirmed" : "Rejected", code: result.code, effective: result.effective};
+      return {status: result.status ?? (result.code === 0 ? "Confirmed" : "Rejected"), code: result.code, effective: result.effective};
     } finally {
       isApplying = false;
       updateEditor();
@@ -852,7 +853,9 @@
   async function requestSync() {
     try {
       await link.sendFrame(Protocol.FRAME_SYNC, [Protocol.VERSION]);
-      await link.sendFrame(Protocol.FRAME_SYNC, [Protocol.VERSION, Protocol.SYNC_PITCH_SOURCE | Protocol.SYNC_REMOTE_RAMP]);
+      await link.sendFrame(Protocol.FRAME_SYNC, [Protocol.VERSION,
+        Protocol.SYNC_PITCH_SOURCE | Protocol.SYNC_REMOTE_RAMP | Protocol.SYNC_YAW_RATE_EXTRA |
+        Protocol.SYNC_TURN_LEAD | Protocol.SYNC_GOAL_DECEL | Protocol.SYNC_SPEED_FF]);
     } catch (err) {
       commandStatus.textContent = "Sync could not be sent";
     }
@@ -887,10 +890,87 @@
     const r = Math.max(-100, Math.min(100, Math.round(turn))) & 0xFF;
     const h = horn ? 1 : 0;
     try {
-      await link.sendFrame(Protocol.FRAME_REMOTE, [t, r, h]);
+      return await link.sendFrame(Protocol.FRAME_REMOTE, [t, r, h]);
     } catch (err) {
       console.error("TX remote failed:", err);
+      return false;
     }
+  }
+
+  async function runAnalysisMotion(command) {
+    const {sessionId, durationMs, throttle} = command;
+    const segments = command.segments ?? [{turn: command.turn, durationMs}];
+    if (!Number.isInteger(throttle) || Math.abs(throttle) > 100 ||
+        !Array.isArray(segments) || !segments.length || segments.length > 20 ||
+        segments.some(s => !s || ![s.turn, s.durationMs].every(Number.isInteger) ||
+          Object.keys(s).length !== 2 || Math.abs(s.turn) > 100 || s.durationMs < 200) ||
+        !(throttle || segments.some(s => s.turn)) || durationMs > 4000 ||
+        segments.reduce((total, s) => total + s.durationMs, 0) !== durationMs)
+      throw new Error("Invalid motion request");
+    const ready = () => autoPid.enabled && !document.hidden && !remotePad.isOpen && canWrite &&
+      autoPid.sessionId === sessionId && performance.now() - autoPid.lastBridgeTick < 1200 &&
+      deviceStatus?.mode === 5 && deviceStatus.error === 0 && autoPid.latest?.balState === 2 &&
+      lastTelemetryAt !== null && performance.now() - lastTelemetryAt <= 600;
+    if (Date.now() > (command.startBy ?? command.expiresAt)) throw new Error("Motion request expired");
+    if (!ready()) throw new Error("Mode 5 must be balancing with Analysis in the foreground");
+    const start = autoPid.latest.t;
+    let position = autoPid.latest.currentPos;
+    let travel = 0;
+    const decel = Number(pidRows.find(row => row.dataset.loop === "19" && row.dataset.idx === "1")?.dataset.deviceValue);
+    if (!Number.isFinite(position) || !Number.isFinite(decel) || decel <= 0 ||
+        !(Math.abs(autoPid.latest.currentSpeed) < 0.06) || autoPid.latest.targetSpeed !== 0)
+      throw new Error("Wait for stationary telemetry and valid braking parameters");
+    const starts = [];
+    let deadline = performance.now();
+    let lastSend = deadline;
+    try {
+      drive: for (const [index, segment] of segments.entries()) {
+        const {turn} = segment;
+        deadline += segment.durationMs;
+        if (performance.now() >= deadline) throw new Error("Missed motion segment");
+        starts.push(autoPid.latest.t);
+        autoPid.motionProgress = `Mode 5 · ${index + 1}/${segments.length} · Throttle ${throttle}% · Turn ${turn}%`;
+        while (performance.now() < deadline) {
+          if (autoPid.brakeRequested) break drive;
+          const now = performance.now();
+          if (!ready() || now - lastSend > 300) throw new Error("Motion interrupted");
+          const sample = autoPid.latest;
+          travel += Math.abs(sample.currentPos - position);
+          position = sample.currentPos;
+          const speed = Math.max(Math.abs(sample.currentSpeed), Math.abs(sample.targetSpeed));
+          // Leave room for telemetry latency, the speed ramp and unmodelled coasting.
+          const reserve = speed * 0.8 + speed * speed / (2 * decel) + 0.3;
+          if (!Number.isFinite(travel + reserve) || travel >= 1.2 || travel + reserve >= 2) {
+            autoPid.brakeRequested = true;
+            break drive;
+          }
+          lastSend = now;
+          if (!await sendRemote(throttle, turn, 0)) throw new Error("Motion transmission failed");
+          if (autoPid.brakeRequested) break drive;
+          if (!ready()) throw new Error("Motion interrupted");
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, Math.max(0, Math.min(now + 100, deadline) - performance.now()));
+            autoPid.wakeMotion = () => { clearTimeout(timer); resolve(); };
+          });
+          autoPid.wakeMotion = null;
+        }
+      }
+    } finally {
+      if (!await sendRemote(0, 0, 0)) throw new Error("Neutral transmission unconfirmed");
+    }
+    return {status: autoPid.brakeRequested ? "Brake sent" : "Sent", code: 0, start, end: autoPid.latest?.t, segmentStarts: starts};
+  }
+
+  function requestPidReadback() {
+    return new Promise(resolve => {
+      const timer = setTimeout(() => pendingPidReadback?.(false), 1800);
+      pendingPidReadback = received => {
+        clearTimeout(timer);
+        pendingPidReadback = null;
+        resolve(received);
+      };
+      link.sendFrame(Protocol.FRAME_CMD, [Protocol.CMD_READ_PID]).catch(() => {});
+    });
   }
 
   async function sendPID(row, value, source = "EDITOR", reason = "") {
@@ -905,18 +985,21 @@
       autoPid.finish(entry, result);
       return result;
     } catch (error) {
+      if (source === "AUTO PID" && error.name === "TimeoutError" && autoPid.enabled && link.isConnected) {
+        if (await requestPidReadback()) {
+          const effective = Number(row.dataset.deviceValue);
+          if (Number.isFinite(effective)) {
+            const status = effective === Math.fround(value) ? "Verified" : "Readback mismatch";
+            const result = {status, code: null, effective};
+            autoPid.finish(entry, result);
+            return result;
+          }
+        }
+        error.message = "No write acknowledgement or parameter readback within 3 s";
+      }
       autoPid.finish(entry, null, error);
       throw error;
     }
-  }
-
-  function clampRowValue(row, value) {
-    const min = Number(row.dataset.min);
-    const max = Number(row.dataset.max);
-    let clamped = value;
-    if (Number.isFinite(min) && clamped < min) clamped = min;
-    if (Number.isFinite(max) && clamped > max) clamped = max;
-    return Math.round(clamped * 10000) / 10000;
   }
 
   editorGroupSelect.addEventListener("change", () => {
@@ -952,7 +1035,7 @@
     for (const [row, draft] of work) {
       const name = `#${Number(row.dataset.slot) + 1}`;
       const value = draft.value.trim() === "" ? NaN : Number(draft.value);
-      if (!Number.isFinite(value)) {
+      if (!Number.isFinite(Math.fround(value))) {
         row.classList.add("apply-error");
         row.title = "Invalid value";
         failures.push(`${name} invalid`);
@@ -990,7 +1073,7 @@
       }
     }
     isApplying = false;
-    pidSaveStatus.textContent = `${applied}/${work.length} applied${failures.length ? ` · ${failures.join("; ")}` : ""}${vehicleChanged ? " · Odometry reset; re-record old paths" : ""}`;
+    pidSaveStatus.textContent = `${applied}/${work.length} applied${failures.length ? ` · ${failures.join("; ")}` : ""}${vehicleChanged ? " · Re-record old paths" : ""}`;
     updateEditor();
   }
 
@@ -1007,7 +1090,7 @@
     row.querySelectorAll(".step-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const cur = Number(input.value);
-        const next = clampRowValue(row, (Number.isFinite(cur) ? cur : 0) + Number(btn.dataset.dir) * step);
+        const next = (Number.isFinite(cur) ? cur : 0) + Number(btn.dataset.dir) * step;
         input.value = next.toFixed(3);
         setDraft(row, input.value);
       });
@@ -1190,7 +1273,10 @@
 
   window.addEventListener("blur", neutralRemotePad);
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) neutralRemotePad();
+    if (document.hidden) {
+      if (autoPid.motionActive) autoPid.setEnabled(false);
+      neutralRemotePad();
+    }
   });
 
   window.addEventListener("resize", () => {

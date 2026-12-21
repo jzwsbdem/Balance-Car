@@ -1,7 +1,6 @@
 #include "PageSettings.h"
 #include "EditorConfig.h"
 #include "Persister.h"
-#include "Car.h"
 #include <stddef.h>
 
 enum { globalParameterContext = parameterGroupCount };
@@ -54,7 +53,8 @@ static void PageSettingsSave()
 static const MenuItem balanceItems[] =
 {
     { "Pitch PID", pagePitchPID, NULL },
-    { "Speed PID", pageSpeedPID, NULL }
+    { "Speed PID", pageSpeedPID, NULL },
+    { "Speed Feed Forward", pageSpeedFeedForward, NULL }
 };
 
 static const MenuItem holdItems[] =
@@ -65,6 +65,7 @@ static const MenuItem holdItems[] =
 static const MenuItem motionItems[] =
 {
     { "Route", pageLoop1Route, NULL },
+    { "Parking", pageLoop1Parking, NULL },
     { "Yaw PID", pageYawPID, NULL },
     { "Yaw Rate PID", pageYawRatePID, NULL },
     { "Line Follow PID", pageLineFollowPID, NULL }
@@ -73,6 +74,7 @@ static const MenuItem motionItems[] =
 static const MenuItem loop2MotionItems[] =
 {
     { "Route", pageLoop2Route, NULL },
+    { "Parking", pageLoop2Parking, NULL },
     { "Yaw PID", pageYawPID, NULL },
     { "Yaw Rate PID", pageYawRatePID, NULL },
     { "Line Follow PID", pageLineFollowPID, NULL }
@@ -175,7 +177,7 @@ const MenuPageConfig pageSettingsYawRateConfig =
 {
     .title = "Yaw Rate PID",
     .readParameter = PageSettingsReadParameter,
-    .count = 1,
+    .count = 3,
     .context = parameterYawRate,
     .readValue = PageSettingsReadValue,
     .writeValue = PageSettingsWriteValue
@@ -195,7 +197,7 @@ const MenuPageConfig pageSettingsRouteConfig =
 {
     .title = "Route",
     .readParameter = PageSettingsReadParameter,
-    .count = 3,
+    .count = 2,
     .context = parameterLoop1Route,
     .readValue = PageSettingsReadValue,
     .writeValue = PageSettingsWriteValue
@@ -207,6 +209,26 @@ const MenuPageConfig pageSettingsLoop2RouteConfig =
     .readParameter = PageSettingsReadParameter,
     .count = 4,
     .context = parameterLoop2Route,
+    .readValue = PageSettingsReadValue,
+    .writeValue = PageSettingsWriteValue
+};
+
+const MenuPageConfig pageSettingsLoop1ParkingConfig =
+{
+    .title = "Parking",
+    .readParameter = PageSettingsReadParameter,
+    .count = 2,
+    .context = parameterLoop1GoalDecel,
+    .readValue = PageSettingsReadValue,
+    .writeValue = PageSettingsWriteValue
+};
+
+const MenuPageConfig pageSettingsLoop2ParkingConfig =
+{
+    .title = "Parking",
+    .readParameter = PageSettingsReadParameter,
+    .count = 2,
+    .context = parameterLoop2GoalDecel,
     .readValue = PageSettingsReadValue,
     .writeValue = PageSettingsWriteValue
 };
@@ -286,6 +308,16 @@ const MenuPageConfig pageSettingsSpeedConfig =
     .writeValue = PageSettingsWriteValue
 };
 
+const MenuPageConfig pageSettingsSpeedFeedForwardConfig =
+{
+    .title = "Speed Feed Forward",
+    .readParameter = PageSettingsReadParameter,
+    .count = 1,
+    .context = parameterSpeedFeedForward,
+    .readValue = PageSettingsReadValue,
+    .writeValue = PageSettingsWriteValue
+};
+
 const MenuPageConfig pageSettingsPitchConfig =
 {
     .title = "Pitch PID",
@@ -298,10 +330,31 @@ const MenuPageConfig pageSettingsPitchConfig =
 
 static const ParameterGroup* PageSettingsGetGroup(uint8_t context, uint8_t* index)
 {
+    if (context == parameterYawRate && *index > 0U)
+    {
+        (*index)--;
+        return EditorConfigGet(parameterYawRateExtra);
+    }
     if (context == parameterRemote && *index >= 3U)
     {
         *index -= 3U;
         return EditorConfigGet(parameterRemoteRamp);
+    }
+    if (context == parameterLoop1GoalDecel || context == parameterLoop2GoalDecel)
+    {
+        if (*index == 0U)
+        {
+            *index = 2U;
+            return EditorConfigGet(context == parameterLoop1GoalDecel ? parameterLoop1Route : parameterLoop2Route);
+        }
+        *index = 0U;
+    }
+    if (context == parameterLoop2Route && *index == 2U)
+        *index = 3U;
+    else if (context == parameterLoop2Route && *index == 3U)
+    {
+        *index = 0;
+        return EditorConfigGet(parameterLoop2TurnLead);
     }
     if (context != globalParameterContext)
         return EditorConfigGet((ParameterGroupId)context);
@@ -345,16 +398,6 @@ static uint8_t PageSettingsReadValue(uint8_t context, uint8_t index, float* valu
 
 static uint8_t PageSettingsWriteValue(uint8_t context, uint8_t index, float value)
 {
-    if (context == globalParameterContext && index >= 2U && CarIsBusy())
-    {
-        MenuPopup("Stop all modes", index == 2U ? "Then edit boost" : "Then edit source", 1500);
-        return 0;
-    }
-    if ((context == parameterVehicle || context >= parameterComplementary) && context < parameterGroupCount && CarIsBusy())
-    {
-        MenuPopup("Stop all modes", context == parameterVehicle ? "Then edit vehicle" : "Then edit filters", 1500);
-        return 0;
-    }
     const ParameterGroup* group = PageSettingsGetGroup(context, &index);
     uint32_t revision = EditorGetRevision();
     uint8_t isApplied = EditorWrite(group, index, value);

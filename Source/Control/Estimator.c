@@ -4,10 +4,9 @@
 #include "Timer.h"
 #include "Balance.h"
 #include "Reporter.h"
-#include "Car.h"
 
 #define ESTIMATOR_PERIOD_MS 5U
-#define ESTIMATOR_ODOMETRY_MS 20U
+#define ESTIMATOR_ODOMETRY_MS 10U
 #define ESTIMATOR_MPU_TIMEOUT_MS 15U
 #define ESTIMATOR_MPU_MAX_FAILS 3U
 #define ESTIMATOR_LEFT_DIAMETER 0.048f
@@ -84,7 +83,7 @@ OdometryConfig EstimatorGetConfig()
 uint8_t EstimatorSetConfig(const OdometryConfig* next)
 {
     Odometry updated = {0};
-    if (!isInitialized || CarIsBusy() || !OdometryInit(&updated, next))
+    if (!isInitialized || !OdometryInit(&updated, next))
         return 0;
     if (next->leftWheelDiameter < ESTIMATOR_MIN_DIAMETER || next->leftWheelDiameter > ESTIMATOR_MAX_DIAMETER ||
         next->rightWheelDiameter < ESTIMATOR_MIN_DIAMETER || next->rightWheelDiameter > ESTIMATOR_MAX_DIAMETER ||
@@ -99,17 +98,14 @@ uint8_t EstimatorSetConfig(const OdometryConfig* next)
     config = *next;
     encoderLeft.countsPerRev = config.leftCountsPerRev;
     encoderRight.countsPerRev = config.rightCountsPerRev;
-    EncoderReset(&encoderLeft);
-    EncoderReset(&encoderRight);
+    updated.data = odometry.data;
     odometry = updated;
-    estimatorData.odometry = odometry.data;
-    encoderTick = TimerGetTick();
     return 1;
 }
 
 uint8_t EstimatorSetPitchSource(PitchSource source)
 {
-    if (!isInitialized || CarIsBusy() || !AttitudeSetPitchSource(source))
+    if (!isInitialized || !AttitudeSetPitchSource(source))
         return 0;
 
     estimatorData.attitude = *AttitudeGet();

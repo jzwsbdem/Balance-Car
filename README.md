@@ -12,18 +12,20 @@ The project combines MPU6050 attitude estimation, encoder-based odometry, cascad
 | --- | --- |
 | **I — Balance Hold** | Maintain balance and use a position loop to return after forward or backward displacement along the vehicle's heading. |
 | **II — Single Loop** | Follow A → B → C → D → A, signal at each waypoint, and stop at the finish, with a 30-second time limit. |
-| **III — Figure Eight** | Repeat A → C → B → D → A for four laps, signal at each waypoint, and stop after the final lap. |
+| **III — Figure Eight** | Repeat A → C → B → D → A for one to four laps (default four), signal at each waypoint, and stop after the final lap. |
 | **IV — Path Replay** | Record a supported manually pushed path, optionally save it to Flash, and replay it after manual alignment at the starting position and heading. Maintain balance at the destination. |
 | **V — Remote Control** | Accept Bluetooth or browser-based serial commands for speed and steering, with input timeout handling and zero-speed balancing after stopping. |
 
-An OLED interface and a browser-based serial console provide parameter tuning, status monitoring, and fault information. Parameters and recorded paths use CRC-checked A/B Flash storage. Adaptive complementary filtering supplies the default attitude estimate. Kalman and Mahony can supply pitch feedback when selected while stopped.
+The onboard OLED, [PC Console](Console/README.md) and [Android Console](Console/Android/README.md) support live tuning and monitoring. Parameters and recorded paths use separate CRC-checked A/B Flash slots. The adaptive complementary filter supplies pitch by default. Kalman and Mahony estimates are also selectable.
 
 The firmware is organized into **Board, Device, System, Control, Menu, Algorithm, Logic, Page, and Util** layers. Shared mode control is managed by `Car`, fault reporting by `Reporter`, and output protection by TIM6 and the independent watchdog.
 
-**Current status:** The main software flows for all five modes are implemented. Hardware integration, controller tuning, timing, positioning accuracy, and repeatability remain to be verified on the physical vehicle.
+**Vehicle testing** — All five modes have completed physical runs on the project vehicle. The Mode III run used 0.31 m/s on both diagonals and arcs with Turn Lead set to 0 m. These are test settings, not firmware defaults. Starting pose and wheel calibration affect repeatability.
+
+[Competition task sheet (PDF)](Console/Miscellaneous/2024%20年全国大学生电子设计竞赛H题_自动行驶小车.pdf)
 
 <p align="center">
-  <img src="Console/question.png" alt="Balance car project task overview" width="90%">
+  <img src="Console/Miscellaneous/question.png" alt="Balance car project task overview" width="90%">
 </p>
 
 ## Module Details
@@ -76,7 +78,7 @@ Centralizes the application's HAL callbacks and selects the matching device by p
 
 | Callback | Dispatch |
 | --- | --- |
-| `HAL_TIM_PeriodElapsedCallback()` | TIM6 -> `BalanceSafetyTick()`. |
+| `HAL_TIM_PeriodElapsedCallback()` | TIM6 calls `BalanceSafetyTick()`. TIM7 calls `IndicatorOnTimer()` for status LED PWM. |
 | `HAL_UART_RxCpltCallback()` | USART1 / USART2 -> the matching `SerialOnRx()`. |
 | `HAL_UART_TxCpltCallback()` | USART1 / USART2 -> the matching `SerialOnTx()`. |
 | `HAL_UART_ErrorCallback()` | USART1 / USART2 -> the matching `SerialOnError()`. |
@@ -536,16 +538,18 @@ Each instance owns a position target and PID history; tuning and speed limit are
 
 ### 4.3 Balance (Cascaded Balance Control and Output Protection)
 
+Speed Feed Forward adds `gain × targetSpeed` to pitch PID duty before limiting. The gain defaults to zero and is expressed in duty percentage points per m/s.
+
 Files: `Source/Control/Balance.h` / `Source/Control/Balance.c`
 
-Runs a 5 ms task with a 20 ms speed PI loop and pitch PD loop. The speed controller supplies target pitch around the configured mechanical midpoint; pitch control supplies common motor duty. Separate first-order filters smooth speed and pitch-rate feedback. Requested speed changes follow acceleration/deceleration limits. Steering duty is limited to the remaining output headroom before left/right mixing.
+Runs the pitch PD loop every 5 ms and the speed PI loop every 10 ms. The speed controller supplies target pitch around the configured mechanical midpoint, and pitch control supplies common motor duty. Separate first-order filters smooth speed and pitch-rate feedback. Requested speed changes follow acceleration/deceleration limits. Steering duty is limited to the remaining output headroom before left/right mixing.
 
 States are Stopped, Waiting, Running, and Fault. Starting waits for valid, calibrated, fresh estimates and a near-upright pose. Configuration, tilt, input age, timing, and motor failures stop output and report diagnostics. TIM6 calls a separate interrupt-side freshness guard; Watchdog provides independent reset supervision. These protections have different timing and execution dependencies.
 
 | Interface | Description |
 | --- | --- |
 | `BalanceGetFilterConfig()` | Return speed and pitch-rate low-pass time constants. |
-| `BalanceSetFilterConfig(const BalanceFilterConfig* config)` | Validate/apply time constants and reseed changed filters. |
+| `BalanceSetFilterConfig(const BalanceFilterConfig* config)` | Apply validated time constants while preserving the current filter outputs. |
 | `BalanceInit()` | Initialize control state, filters/PIDs, and the high-priority 5 ms task. |
 | `BalanceStart()` | Request the waiting/start sequence after configuration and state checks. |
 | `BalanceStop()` | Stop control, disable motor output, and clear normal control history. |
@@ -566,15 +570,15 @@ States are Stopped, Waiting, Running, and Fault. Starting waits for valid, calib
 
 Files: `Source/Control/Estimator.h` / `Source/Control/Estimator.c`
 
-Runs at Estimator priority every 5 ms, consuming asynchronous IMU samples and sampling wheel odometry every 20 ms. It publishes an `EstimatorData` copy containing attitude, odometry, sample time, and fault state. IMU transaction timeout is 15 ms; failed reads are reset, with repeated failures stopping acquisition until recovery.
+Runs at Estimator priority every 5 ms, consuming asynchronous IMU samples and sampling wheel odometry every 10 ms. It publishes an `EstimatorData` copy containing attitude, odometry, sample time, and fault state. The IMU transaction timeout is 15 ms. Failed reads are reset, with repeated failures stopping acquisition until recovery.
 
-Default wheel diameters are 0.048 m and track is 0.150 m. Configurable geometry uses independent left/right scales. A scale change is allowed only while modes are inactive and rebases encoders/odometry. Module readiness is separate from valid calibrated sensor data.
+Default wheel diameters are 0.048 m and track is 0.150 m. Configurable geometry uses independent left/right scales. A scale change applies to the next encoder update while preserving accumulated position. Module readiness is separate from valid calibrated sensor data.
 
 | Interface | Description |
 | --- | --- |
 | `EstimatorInit()` | Initialize attitude/odometry and register acquisition. |
 | `EstimatorGetConfig()` | Return current wheel geometry and encoder ratios. |
-| `EstimatorSetConfig(const OdometryConfig* next)` | Validate and atomically apply a geometry configuration while idle; rebase motion if changed. |
+| `EstimatorSetConfig(const OdometryConfig* next)` | Validate and apply wheel geometry and encoder ratios without resetting accumulated odometry. |
 | `EstimatorRecover()` | Recover the MPU6050 and restart attitude calibration while Balance is stopped and output disabled. |
 | `EstimatorCheckReady()` | Return whether the Estimator module initialized; does not imply a valid current estimate. |
 | `EstimatorResetOdometry()` | Clear accumulated odometry and restart its sampling interval. |
@@ -586,7 +590,7 @@ Default wheel diameters are 0.048 m and track is 0.150 m. Configurable geometry 
 
 Files: `Source/Control/Steering.h` / `Source/Control/Steering.c`
 
-Supports Off, Yaw Hold, and Yaw Rate modes. Yaw hold wraps heading error and converts it into a bounded target rate; the rate controller produces differential duty. Each instance owns controller history and targets, while yaw/rate Kp values are shared. Default gains are 2.5 and 4.0; rate and duty limits are 3 rad/s and 12%.
+Supports Off, Yaw Hold, and Yaw Rate modes. Yaw hold wraps heading error and converts it into a target rate. Heading hold and autonomous turns limit the target to 3 rad/s. Remote mode uses the configured Max Turn value. The rate controller uses shared Kp, Ki, and Kd gains and limits differential duty to 12%. Its derivative uses filtered measured yaw acceleration, and each instance owns its controller history and targets. Default yaw Kp is 2.5, and default yaw rate gains are 4.0, 0.0, and 0.0.
 
 | Interface | Description |
 | --- | --- |
@@ -595,6 +599,8 @@ Supports Off, Yaw Hold, and Yaw Rate modes. Yaw hold wraps heading error and con
 | `SteeringSetOff(Steering* steering)` | Disable steering correction for an initialized instance. |
 | `SteeringSetYawTarget(Steering* steering, float targetYaw)` | Select heading hold and set a target in radians. |
 | `SteeringSetYawRateTarget(Steering* steering, float targetYawRate)` | Select angular-rate control and clamp the target rate. |
+| `SteeringSetYawRateCommand()` / `SteeringSetYawRateBrake()` | Apply a remote turn command or brake residual rotation. |
+| `SteeringGetSharedRateGains()` / `SteeringSetSharedRateGains()` | Read or update the shared yaw-rate PID gains. |
 | `SteeringGetSharedYawKp(float* value)` | Read the shared heading gain. |
 | `SteeringSetSharedYawKp(float value)` | Validate/apply the shared heading gain. |
 | `SteeringGetSharedRateKp(float* value)` | Read the shared rate gain. |
@@ -702,7 +708,7 @@ Computes `Kp * error + integral - Kd * feedbackRate`. The caller supplies the me
 
 Files: `Source/Algorithm/Attitude.h` / `Source/Algorithm/Attitude.c`
 
-Maps IMU axes, learns gyro bias from 200 stable calibration samples, and estimates roll, pitch, and relative yaw. Adaptive complementary filters supply roll and the default pitch output. Pitch Source can select Kalman or Mahony pitch feedback while stopped. Acceleration magnitude determines reference confidence: the default correction weight is full within 2% of gravity and falls to zero at 10% error. The complementary, Kalman and six-axis Mahony estimates are available for comparison.
+Maps IMU axes, learns gyro bias from 200 stable calibration samples, and estimates roll, pitch, and relative yaw. Adaptive complementary filters supply roll and the default pitch output. Pitch Source can switch to a valid Kalman or Mahony estimate during balancing, with a gradual transition in pitch feedback. Acceleration magnitude determines reference confidence: the default correction weight is full within 2% of gravity and falls to zero at 10% error. The complementary, Kalman and six-axis Mahony estimates are available for comparison.
 
 Default tuning is complementary tau 0.5 s; Kalman Q-angle `1e-5`, Q-bias `1e-7`, R-angle `1e-3`; Mahony Kp 2.0 and Ki 0.05. A sample gap above 30 ms invalidates filter history. Six-axis sensing provides no absolute heading reference, so yaw drift remains possible.
 
@@ -710,7 +716,7 @@ Default tuning is complementary tau 0.5 s; Kalman Q-angle `1e-5`, Q-bias `1e-7`,
 | --- | --- |
 | `AttitudeGetFilterConfig()` | Return current complementary, Kalman, Mahony, and reference-confidence settings. |
 | `AttitudeValidateFilterConfig(const AttitudeFilterConfig* config)` | Validate finite values, allowed ranges, and the full-error/max-error relationship. |
-| `AttitudeSetFilterConfig(const AttitudeFilterConfig* config)` | Apply validated filter settings; changed Kalman/Mahony gains reinitialize their comparison state when possible. |
+| `AttitudeSetFilterConfig(const AttitudeFilterConfig* config)` | Apply validated filter settings while preserving estimate history. |
 | `AttitudeInit()` | Initialize attitude processing and begin calibration. |
 | `AttitudeCalibrate()` | Clear estimates, filter histories, and gyro-bias learning state. |
 | `AttitudeResetYaw()` | Zero relative yaw and reset the Mahony yaw reference when initialized. |
@@ -848,13 +854,13 @@ Implements the five task state machines using shared Control modules. Each mode 
 
 File: `Source/Logic/TrackCalculator.h`
 
-Header-only course dimensions and derived expressions. Defines 1.00 m straights, 0.40 m semicircle radius, 0.80 m width, pi-radian arcs, and derived arc/diagonal lengths. It supplies shared geometric constants rather than estimating track dimensions from live greyscale data. Detection margins and control limits remain in LogicLoop1/LogicLoop2. There are no public functions.
+Defines the 1.00 m straights, 0.40 m semicircle radius and 0.80 m course width. `TrackDiagonalCalculate()` derives a tangent segment and two curved transitions for Mode III. `TrackDiagonalY()` returns the lateral reference at a given longitudinal position.
 
 ### 7.2 Motion (Shared Mode Helpers)
 
 File: `Source/Logic/Motion.h`
 
-Header-only helpers shared by task state machines. These combine simple speed/settling calculations and common Control calls; they have no independent task or global mode state. Units are explicit in parameter names: meters, m/s, milliseconds, and duty percent.
+Shared helpers capture position and heading, command speed and steering, and hold the vehicle after settling. Modes II and III use `MotionParkApproach()`, `MotionParkDecel()`, `MotionParkSteering()` and `MotionParkIsSettled()` for the final approach and stop. Each mode owns its parking and settling state.
 
 | Interface | Description |
 | --- | --- |
@@ -869,7 +875,7 @@ Header-only helpers shared by task state machines. These combine simple speed/se
 
 Files: `Source/Logic/LogicHold.h` / `Source/Logic/LogicHold.c`
 
-Runs every 5 ms when active. After Balance reaches Running, captures accumulated wheel position and uses Anchor to request return speed, with zero steering command. It compensates forward/backward displacement along the vehicle's heading; it cannot recover an arbitrary world X/Y location after the vehicle is rotated.
+After balancing starts, Mode I captures wheel position for the return controller. Once speed has settled it captures heading and uses `MotionHoldPose()` to hold both. The position reference measures travel along the wheels' path and cannot recover an arbitrary world X/Y location after rotation.
 
 | Interface | Description |
 | --- | --- |
@@ -912,7 +918,15 @@ The task has a 30 s limit. It slows near the final approach and confirms settlin
 
 Files: `Source/Logic/LogicLoop2.h` / `Source/Logic/LogicLoop2.c`
 
-Runs a 10 ms state machine through A -> C -> B -> D -> A, with heading-alignment phases, diagonal navigation, arc tracking, waypoint cues, and lap counting. The default is four laps; configuration supports one to four. Navigator combines wheel travel and relative yaw, with bounded corrections at recognized course references. Final stopping includes settling and goal checks, followed by position hold.
+Mode III runs every 10 ms through A → C → B → D → A. It starts with the measured heading as the navigation reference. Wheel travel and relative yaw update the estimated pose. AC and BD follow the diagonal with a 0.10 m lookahead and up to 0.020 m of inward bias near entry. CB and DA use arc-rate feedforward and greyscale feedback. Confirmed transitions correct estimated position. A brief recovery routine can search for a previously detected line.
+
+The time budget is 35 seconds times the selected lap count (1–4, default 4). The final DA segment approaches the stop at A. The controller checks settling and goal error before reporting completion.
+
+| Route setting | Firmware default | Effect |
+| --- | --- | --- |
+| Straight / arc speed | 0.28 / 0.20 m/s | Speed targets for diagonals and semicircles. |
+| Turn Lead | 0.15 m | Blends steering toward the next segment near diagonal ends and nonfinal arc exits. Zero disables this extra blend while keeping the basic lookahead. |
+| Goal Decel | 0.35 m/s² | Deceleration used for parking. Modes II and III store separate values. |
 
 | Interface | Description |
 | --- | --- |
@@ -953,7 +967,7 @@ Paths can be saved/cleared through the A/B Flash slot. Current payload version i
 
 Files: `Source/Logic/LogicRemote.h` / `Source/Logic/LogicRemote.c`
 
-Runs every 10 ms, accepting normalized throttle/turn commands from the web serial interface and Bluetooth. Commands retain reception timestamps so delayed queue processing does not make old input appear fresh. It scales commands into target speed/yaw rate, signals horn requests, and requests zero speed and zero steering when input is neutral or expires.
+Runs every 10 ms, accepting normalized throttle/turn commands from the web serial interface and Bluetooth. Commands retain reception timestamps so delayed queue processing does not make old input appear fresh. It scales commands into target speed/yaw rate, signals horn requests, and requests zero speed on neutral input or timeout. Steering can briefly brake residual rotation.
 
 Defaults are 0.30 m/s maximum speed, 2.0 rad/s maximum turn rate, and a 0.50 s timeout; the minimum configurable timeout is 0.20 s. The Remote menu and Console Editor also expose Accel and Decel for the Mode V speed ramp. Both accept 0.05–2.0 m/s² and default to 0.8 and 1.2 m/s² respectively. Connection indication and input arbitration belong here.
 
@@ -1071,7 +1085,7 @@ Provides Mode V controls and displays link/source, input, motion, and hold state
 
 Files: `Source/Page/PageSettings.h` / `Source/Page/PageSettings.c`
 
-Builds shared and mode-specific settings menus around EditorConfig parameter groups. EditorConfig owns names, units, steps, bounds, and live accessors; these pages adapt them to MenuParameter and display/edit interaction. Saving calls Persister and shows its result. Vehicle geometry and filter editing are guarded while the vehicle is busy.
+Builds shared and mode-specific settings menus around EditorConfig parameter groups. EditorConfig owns names, units, steps, bounds, and live accessors; these pages adapt them to MenuParameter and display/edit interaction. Parameters can be edited during balancing. Saving calls Persister while stopped and shows its result.
 
 | Exported configuration | Purpose |
 | --- | --- |
@@ -1176,7 +1190,7 @@ Outgoing content includes OLED pages, motion/goal data, hardware flags, greyscal
 
 Files: `Source/Util/EditorConfig.h` / `Source/Util/EditorConfig.c`
 
-Defines 39 editable/persisted values across position/hold, speed, pitch/midpoint, route, steering, line correction, replay, remote, vehicle, and filter groups. Names, units, edit steps, ranges, and read/write adapters are shared by OLED, Console, and Persister.
+Defines 49 persisted values. The OLED and both consoles group related parameters for display. The wire protocol addresses each value by group and index. Yaw Rate Kp uses group 6, while Ki and Kd use group 20. Turn Lead uses group 21, the two Goal Decel values use groups 22 and 23, and Speed Feed Forward uses group 24.
 
 Adapters convert user-facing units such as millimeters, milliseconds, degrees, percentages, and scaled Kalman noise values into each module's native units. Cross-field checks remain in the owning configuration setters. This catalog is the central application parameter definition; it does not contain every read-only status value shown on the OLED.
 
@@ -1188,7 +1202,7 @@ Adapters convert user-facing units such as millimeters, milliseconds, degrees, p
 
 Files: `Source/Util/Persister.h` / `Source/Util/Persister.c`
 
-Serializes the EditorConfig catalog into Flash's parameter slot. Current payload version is 4; legacy versions 1/2 contain 24 values and version 3 contains 29. Missing newer fields receive current defaults, and supported legacy remote timeouts are adjusted to the current minimum. Loaded metadata ranges and coupled filter settings are validated before applying values.
+The current parameter payload is **V11** (49 values). V8 added yaw-rate Ki and Kd, V9 added Mode III Turn Lead, V10 added Goal Decel for Modes II and III, and V11 added Speed Feed Forward. The loader migrates supported older payloads and validates ranges and coupled filter settings before use.
 
 Geometry and filter configurations are applied as grouped settings; remaining values use Editor. Migrated parameters remain unsaved until explicitly saved. Save/load require an idle vehicle. Empty storage keeps RAM defaults; unusable nonempty storage reports INV_STORE_DATA. Flash handles A/B selection, CRC, and commit mechanics; this module handles parameter meaning/version migration.
 
@@ -1236,13 +1250,15 @@ Builds a shared snapshot on demand from Balance, Attitude, and position/speed/pi
 
 Files: `Source/Util/Indicator.h` / `Source/Util/Indicator.c`
 
-Coordinates an optional buzzer and LED for waypoint/operation cues. A trigger schedules IndicatorStop after the requested duration; triggering again restarts the duration. Uses the cooperative scheduler rather than blocking delays.
+The scheduler controls timed buzzer and track LED cues. TIM7 drives a separate status LED whose brightness cycles at different rates while idle and balancing.
 
 | Interface | Description |
 | --- | --- |
-| `IndicatorInit(const Buzzer* buzzer, const LED* led)` | Bind signaling devices and clear previous activity. |
-| `IndicatorTrigger(uint32_t durationMs)` | Turn on bound devices and schedule automatic stop after durationMs. |
-| `IndicatorStop()` | Turn off bound devices and remove the stop callback. |
+| `IndicatorInit(const Buzzer* buzzer, const LED* track, const LED* status)` | Bind cue outputs and start the status LED timer when configured. |
+| `IndicatorOnTimer()` | Advance the TIM7 PWM phase. |
+| `IndicatorBeep(uint32_t durationMs)` | Request a timed buzzer cue without turning on the track LED. |
+| `IndicatorTrigger(uint32_t durationMs)` | Start the buzzer and track LED for the requested duration. |
+| `IndicatorStop()` | Stop the buzzer and track LED and remove the stop callback. |
 | `IndicatorIsActive()` | Return the current signaling state. |
 
 ### 9.10 Reporter (Global First-Error Record)
@@ -1265,13 +1281,18 @@ Later reports preserve the original cause; the first available snapshot may be a
 
 </details>
 
-## Web Console
+## Console
+
+| Client | Connection | Guide |
+| --- | --- | --- |
+| **PC Console** | USB serial or HC-08 BLE in a desktop browser | [Launch, telemetry and Auto PID](Console/README.md) |
+| **Android Console** | HC-08 BLE in a landscape Android app | [Build, install and connect](Console/Android/README.md) |
 
 <details>
-<summary><strong>Web Console (Browser-Based Debugging)</strong></summary>
+<summary><strong>PC Console</strong> · Web Serial and Web Bluetooth</summary>
 
 <p align="center">
-  <img src="Console/example.png" alt="Web Console debugging dashboard example" width="90%">
+  <img src="Console/Miscellaneous/pc-console.png" alt="PC Console dashboard with live telemetry and vehicle controls" width="95%">
 </p>
 
 Location: `Console/` — entry point: [Console/index.html](Console/index.html)
@@ -1288,7 +1309,7 @@ Serve the project locally, for example by running the following command from the
 python Console/serve.py
 ```
 
-Open `http://localhost:8000/`, choose the connection type, and press **CONNECT** to select the device.
+Open `http://127.0.0.1:8000/`, choose the connection type, and press **CONNECT** to select the device.
 
 | Connection | Firmware interface | Current configuration |
 | --- | --- | --- |
@@ -1304,16 +1325,16 @@ After connection, wait for fresh device status and parameter values. Wait for **
 | Panel / feature | Purpose |
 | --- | --- |
 | **Waveform** | Plot pitch, filter estimates, speed, accumulated position, motor duty, yaw, angular rates, and normalized line position. Select a group, toggle channels through the legend, freeze plotting, or clear the plot. |
-| **Filter comparison** | Compare raw pitch, adaptive complementary pitch, Kalman pitch, and Mahony pitch. Use Pitch Source in the Global editor group to select pitch feedback while stopped. |
+| **Filter comparison** | Compare raw pitch, adaptive complementary pitch, Kalman pitch, and Mahony pitch. Use Pitch Source in the Global editor group to select pitch feedback. |
 | **REC / CSV** | Record received telemetry in browser memory and export it as CSV for later analysis. Recording stops at the current 90,000-sample limit. Export data before closing or reloading the page. |
 | **Editor** | View and edit shared position, speed, pitch/midpoint, steering, line-following, route, replay, remote, vehicle, and filter parameters. Group filtering narrows the visible entries. |
-| **Auto PID Analysis** | View multiple parameter groups side by side and log Editor/analyst requests with device-confirmed values. Enable the local analyst bridge to share recent telemetry and accept individual PID adjustments through the browser-owned serial connection. See [Console analysis guide](Console/README.md). |
+| **Auto PID Analysis** | View multiple parameter groups side by side and log Editor/analyst requests with device-confirmed values. Enable the local analyst bridge to share telemetry, apply individual or batched parameter writes, and run fixed-throttle Mode V tests. See [Console analysis guide](Console/README.md). |
 | **System diagnostics** | Inspect selected mode, task progress, path/storage state, link freshness, and Reporter error information with available snapshots. |
 | **Initialization status** | Inspect the hardware initialization flags supplied by Board. These flags are not continuous hardware health checks. |
 | **Attitude inspection** | View the vehicle orientation and inspect IMU/attitude values through the attitude displays. |
 | **Greyscale inspection** | Inspect all eight channels, the digital mask, sensor information, and sample validity. |
 | **Scheduler inspection** | Inspect registered task periods, execution counts, missed periods, maximum execution time/lateness, sample age, output timing, and UART diagnostic counters. |
-| **OLED mirror and keys** | View the firmware's OLED framebuffer and send virtual key presses through the existing menu. |
+| **OLED mirror and keys** | USB mirrors the framebuffer. BLE renders the menu locally. Use **VERIFY** to compare a snapshot and **ALIGN** to synchronize the local menu. Virtual keys operate the firmware menu. |
 | **Operation controls** | Request start, stop, or calibration for the selected mode through the same Car entry points used by the OLED interface. |
 | **Mode V PAD** | Drive with two on-screen sticks or WASD/arrow keys; Space requests the horn. PAD is available only in Mode V. |
 
@@ -1329,7 +1350,7 @@ Parameter changes have three distinct stages:
 | **APPLY** | Send drafts in the visible parameter groups to the firmware. Pressing Enter in an input applies that row. The console waits for a result and displays the effective device value or rejection. |
 | **SAVE** | Save the already applied parameter set to vehicle Flash while the vehicle is stopped/inactive. Unapplied browser drafts are not saved. |
 
-RAM-only, unsaved, and saved indications reflect the firmware's parameter storage state. Vehicle geometry and filter changes are blocked while the vehicle is busy. A changed wheel scale resets odometry; recorded routes should be recorded again after changing that calibration.
+RAM-only, unsaved, and saved indications reflect the firmware's parameter storage state. Vehicle geometry and filter parameters can be changed during balancing. Re-record routes after changing the wheel calibration.
 
 The **FILTER** waveform group compares estimates. Pitch Source in the Global editor group selects the angle used by the balance controller. PID feedback direction, filter delay, and useful tuning values still require verification on the physical vehicle.
 
@@ -1339,7 +1360,7 @@ The **FILTER** waveform group compares estimates. Pitch Source in the Global edi
 2. Press **CONNECT** and wait for fresh hardware, telemetry, and parameter data. Use **SYNC** if another synchronization is needed.
 3. Inspect initialization results, attitude validity, greyscale data, and Errors before starting motion. Run calibration while stopped and keep the vehicle still until it completes.
 4. Select the required mode through the OLED or mirrored menu keys. Use the mode's normal preparation/start sequence; route/replay readiness remains controlled by the firmware.
-5. Observe the relevant waveform group. Change a small set of parameters and **APPLY**, then inspect the confirmed values and resulting behavior. Stop before editing vehicle geometry or filter configuration.
+5. Observe the relevant waveform group. Change a small set of parameters and **APPLY**, then inspect the confirmed values and resulting behavior.
 6. Use **REC** and **CSV** to retain telemetry for comparison. Stop the vehicle, then **SAVE** the applied parameter set when satisfied.
 
 ### Remote Control and Stop Behavior
@@ -1349,6 +1370,22 @@ The Mode V PAD sends normalized throttle/turn input periodically. Closing the pa
 **CUT OUTPUT** sends the firmware's serial stop command, as does the normal stop control. It is a communication-based stop request, not an independent hardware emergency stop. Disconnection or a blocked link can prevent delivery. The firmware's TIM6 output guard and independent watchdog remain separate protections.
 
 Reporter information shown in the console is a RAM diagnostic record. Stopping does not itself clear that record, and a reset does not preserve it. The frontend provides visibility into the firmware state; physical balance, route accuracy, communication timing, and remote behavior remain subject to hardware testing.
+
+</details>
+
+<details>
+<summary><strong>Android Console</strong> · HC-08 Bluetooth LE</summary>
+
+<p align="center">
+  <img src="Console/Miscellaneous/android-console.jpg" alt="Android Console in landscape with waveforms, OLED and bottom controls" width="95%">
+</p>
+
+The Android app bundles its interface and connects directly to the HC-08. It runs without the PC server. See the [Android build and connection guide](Console/Android/README.md).
+
+1. Install the APK on a BLE-capable Android 8.0 or newer device. Enable Bluetooth and grant the requested permissions.
+2. Tap **BLE CONNECT**, select the HC-08 and wait for **DEVICE ONLINE**.
+3. Inspect the waveforms and use **KEY1–KEY4** to navigate the vehicle menu. **VERIFY** compares the local OLED with a device snapshot. **ALIGN** updates the local menu.
+4. Use **EDITOR** to apply parameters or save them while inactive. **SYSTEM** provides synchronization, start, stop and calibration. **PAD** controls Mode V.
 
 </details>
 
@@ -1527,6 +1564,149 @@ Source: `reporterSystem`
 | `ERR_SYS_TASK_REGISTER` | 3 | Task register fail | Check task capacity |
 
 Suggested actions are troubleshooting guidance. The reporting module owns the actual stop/recovery behavior; Reporter itself records and presents the fault. In particular, `ERR_BAL_STOP` means the normal motor-stop operation failed, so its action is **Cut motor power**.
+
+</details>
+
+## Parameter Reference
+
+<details>
+<summary><strong>Vehicle tuning parameters</strong> · V11 · 17 groups · 49 values</summary>
+
+These settings come from the project vehicle’s [PID.txt](PID.txt). They can differ from the firmware defaults. **Step** is the increment used by the Console editor. A dash indicates that the editor lists no unit. For Kalman noise settings, multiply the displayed value by the scale in the unit column.
+
+### 01 · Global
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 01 | Mid | -2.000 | deg | 0.1 | Mechanical pitch offset |
+| 02 | BMax Speed | 0.400 | m/s | 0.01 | Maximum return speed during position hold |
+| 03 | Start Boost | 4.800 | % | 0.1 | Motor startup duty compensation |
+| 04 | Pitch Source | 1.000 | - | 1 | Pitch feedback source (0 = complementary, 1 = Kalman, 2 = Mahony) |
+| 05 | Speed Feed Forward | -80.000 | %/(m/s) | 2 | Motor duty added per unit of target speed |
+
+### 02 · Pitch PID
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 06 | Kp | -250.000 | - | 1 | Pitch error gain |
+| 07 | Kd | -14.000 | - | 0.1 | Pitch rate feedback gain |
+
+### 03 · Speed PID
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 08 | Kp | -0.850 | - | 0.1 | Speed error gain |
+| 09 | Ki | -0.550 | - | 0.001 | Integral gain for speed error |
+
+### 04 · Position PID
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 10 | Kp | 0.200 | - | 0.1 | Position error gain |
+
+### 05 · Mode II — Single Loop
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 11 | Straight | 0.280 | m/s | 0.01 | Target speed on straights |
+| 12 | Arc | 0.280 | m/s | 0.01 | Target speed on semicircles |
+| 13 | Brake dist | 0.100 | m | 0.01 | Braking distance before the finish |
+| 14 | Goal Decel | 0.350 | m/s² | 0.01 | Deceleration during the final approach |
+
+### 06 · Mode III — Figure Eight
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 15 | Straight | 0.310 | m/s | 0.01 | Target speed on diagonals |
+| 16 | Arc | 0.310 | m/s | 0.01 | Target speed on semicircles |
+| 17 | Brake dist | 0.500 | m | 0.01 | Braking distance before the finish |
+| 18 | Goal Decel | 0.350 | m/s² | 0.01 | Deceleration during the final approach |
+| 19 | Laps | 4.000 | - | 1 | Number of laps |
+| 20 | Turn Lead | 0.000 | m | 0.01 | Distance over which steering blends into the next segment. Zero disables the extra blend. |
+
+### 07 · Yaw PID
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 21 | Kp | 3.000 | - | 0.05 | Heading error gain |
+
+### 08 · Yaw Rate PID
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 22 | Kp | 7.500 | - | 0.05 | Yaw rate error gain |
+| 23 | Ki | 3.000 | - | 0.05 | Integral gain for yaw rate error |
+| 24 | Kd | 0.050 | - | 0.01 | Derivative gain for yaw rate control |
+
+### 09 · Line Following PID
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 25 | Kp | 2.200 | - | 0.05 | Lateral line error gain |
+| 26 | Kd | 0.150 | - | 0.01 | Gain for the rate of change of line position |
+
+### 10 · Mode IV — Path Replay
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 27 | Speed | 0.240 | m/s | 0.01 | Target replay speed |
+| 28 | Lookahead | 0.180 | m | 0.01 | Distance ahead along the recorded path |
+| 29 | Brake dist | 0.250 | m | 0.01 | Braking distance before the destination |
+
+### 11 · Mode V — Remote Control
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 30 | RMax Speed | 0.220 | m/s | 0.01 | Maximum commanded speed |
+| 31 | Max turn | 3.000 | rad/s | 0.1 | Maximum commanded yaw rate |
+| 32 | Timeout | 0.500 | s | 0.1 | Time without fresh input before the controller requests a stop |
+| 33 | Accel | 0.150 | m/s² | 0.05 | Acceleration limit |
+| 34 | Decel | 0.150 | m/s² | 0.05 | Deceleration limit |
+
+### 12 · Vehicle Geometry and Encoders
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 35 | Left Diameter | 47.000 | mm | 0.1 | Left wheel diameter |
+| 36 | Right Diameter | 47.000 | mm | 0.1 | Right wheel diameter |
+| 37 | Wheel Track | 139.000 | mm | 0.1 | Distance between the centers of the two wheels |
+| 38 | Left Counts | 1061.268 | counts/rev | 1 | Encoder counts per left wheel revolution |
+| 39 | Right Counts | 1061.268 | counts/rev | 1 | Encoder counts per right wheel revolution |
+
+### 13 · Complementary Filter
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 40 | Tau | 500.000 | ms | 10 | Complementary filter time constant |
+
+### 14 · Low-Pass Filters
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 41 | Speed Tau | 35.000 | ms | 1 | Speed filter time constant |
+| 42 | Pitch D Tau | 5.000 | ms | 1 | Pitch derivative filter time constant |
+
+### 15 · Kalman Filter
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 43 | Q Angle | 1.000 | x1e-5 | 0.1 | Angle process noise |
+| 44 | Q Bias | 1.000 | x1e-7 | 0.1 | Gyroscope bias process noise |
+| 45 | R Angle | 1.000 | x1e-3 | 0.1 | Angle measurement noise |
+
+### 16 · Mahony Filter
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 46 | Kp | 2.000 | 1/s | 0.1 | Proportional attitude correction gain |
+| 47 | Ki | 0.050 | 1/s² | 0.01 | Integral attitude correction gain |
+
+### 17 · Accelerometer Reference
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 48 | Full Error | 2.000 | % | 0.1 | Maximum acceleration magnitude error for full accelerometer weight |
+| 49 | Max Error | 10.000 | % | 0.1 | Acceleration magnitude error at which accelerometer weight reaches zero |
 
 </details>
 

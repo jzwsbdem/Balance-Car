@@ -144,6 +144,13 @@
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
 
+                <tr class="pid-row" data-slot="48" data-loop="24" data-idx="0" data-display-group="global" data-step="2" data-min="-120" data-max="120">
+                  <td>Global</td>
+                  <td>Speed Feed Forward <span class="param-unit">%/m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
                 <tr class="pid-group-row" data-group-hdr="3"><td colspan="4">02 // PITCH PID</td></tr>
                 <tr class="pid-row" data-slot="4" data-loop="3" data-idx="0" data-step="1" data-min="-1000" data-max="1000">
                   <td>Pitch</td>
@@ -193,10 +200,17 @@
                   <td><input class="pid-input" type="text" value="0.200" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-row" data-slot="9" data-loop="4" data-idx="2" data-step="0.01" data-min="0" data-max="0.5">
+                <tr class="pid-row" data-slot="9" data-loop="4" data-idx="2" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
                   <td>Route</td>
                   <td>Brake dist <span class="param-unit">m</span></td>
                   <td><input class="pid-input" type="text" value="0.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-row" data-slot="46" data-loop="22" data-idx="0" data-display-group="4" data-step="0.01" data-min="0.01" data-max="3.4028234663852886e38">
+                  <td>Loop1</td>
+                  <td>Goal Decel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="0.350" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
 
@@ -213,16 +227,28 @@
                   <td><input class="pid-input" type="text" value="0.200" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-row" data-slot="16" data-loop="8" data-idx="2" data-step="0.01" data-min="0" data-max="0.5">
+                <tr class="pid-row" data-slot="16" data-loop="8" data-idx="2" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
                   <td>Loop2</td>
                   <td>Brake dist <span class="param-unit">m</span></td>
                   <td><input class="pid-input" type="text" value="0.250" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="47" data-loop="23" data-idx="0" data-display-group="8" data-step="0.01" data-min="0.01" data-max="3.4028234663852886e38">
+                  <td>Loop2</td>
+                  <td>Goal Decel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="0.350" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
                 <tr class="pid-row" data-slot="17" data-loop="8" data-idx="3" data-step="1" data-min="1" data-max="4">
                   <td>Loop2</td>
                   <td>Laps</td>
                   <td><input class="pid-input" type="text" value="4.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="45" data-loop="21" data-idx="0" data-display-group="8" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
+                  <td>Loop2</td>
+                  <td>Turn Lead <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.150" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
 
@@ -239,6 +265,18 @@
                   <td>Yaw Rate</td>
                   <td>Kp</td>
                   <td><input class="pid-input" type="text" value="4.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="43" data-loop="20" data-display-group="6" data-idx="0" data-step="0.05" data-min="0" data-max="20">
+                  <td>Yaw Rate</td>
+                  <td>Ki</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="44" data-loop="20" data-display-group="6" data-idx="1" data-step="0.01" data-min="0" data-max="5">
+                  <td>Yaw Rate</td>
+                  <td>Kd</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
 
@@ -269,7 +307,7 @@
                   <td><input class="pid-input" type="text" value="0.180" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-row" data-slot="20" data-loop="9" data-idx="2" data-step="0.01" data-min="0.05" data-max="0.5">
+                <tr class="pid-row" data-slot="20" data-loop="9" data-idx="2" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
                   <td>Replay</td>
                   <td>Brake dist <span class="param-unit">m</span></td>
                   <td><input class="pid-input" type="text" value="0.250" disabled /></td>
@@ -283,7 +321,7 @@
                   <td><input class="pid-input" type="text" value="0.300" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-row" data-slot="22" data-loop="10" data-idx="1" data-step="0.1" data-min="0.5" data-max="3">
+                <tr class="pid-row" data-slot="22" data-loop="10" data-idx="1" data-step="0.1" data-min="0.5" data-max="3.4028234663852886e38">
                   <td>Remote</td>
                   <td>Max turn <span class="param-unit">rad/s</span></td>
                   <td><input class="pid-input" type="text" value="2.000" disabled /></td>
@@ -405,8 +443,8 @@
                 </tr>
               </tbody>
             </table>
-            <div class="console-feedback">Filters: stop all modes before editing. Reference requires Full Error &lt; Max Error. Global / Pitch Source selects Complementary, Kalman or Mahony while stopped. Use Save Params to retain changes.</div>
-            <div class="console-feedback">Vehicle: stop all modes before editing. Changes reset odometry; clear and re-record old paths, including paths stored in Flash.</div>
+            <div class="console-feedback">Filters: edit while balancing. Reference requires Full Error &lt; Max Error. Global / Pitch Source switches between valid Complementary, Kalman and Mahony estimates. Stop before saving to Flash.</div>
+            <div class="console-feedback">Vehicle: geometry changes apply to subsequent encoder readings and preserve accumulated position. Re-record paths made with the previous calibration.</div>
           </div>
         </div>
 
@@ -680,7 +718,7 @@
     <div class="modal-win auto-pid-win">
       <div class="panel-hd"><span id="autoPidTitle" class="panel-title">AUTO PID ANALYSIS</span><button id="autoPidClose" class="btn-danger" aria-label="Close PID analysis">X</button></div>
       <div class="modal-bd">
-        <div class="auto-pid-toolbar"><button id="autoPidEnable">ENABLE ANALYSIS</button><button id="autoPidStop" class="btn-danger" disabled>CUT OUTPUT</button><span id="autoPidStatus">Analysis paused</span></div>
+        <div class="auto-pid-toolbar"><button id="autoPidEnable">ENABLE ANALYSIS</button><button id="autoPidBrake" disabled>BRAKE</button><button id="autoPidStop" class="btn-danger" disabled>CUT OUTPUT</button><span id="autoPidStatus">Analysis paused</span></div>
         <div id="autoPidGroups" class="auto-pid-groups" aria-label="Select parameter groups"></div>
         <div id="autoPidValues" class="auto-pid-values"></div>
         <div class="auto-pid-log"><table><thead><tr><th>Time / Source</th><th>Parameter</th><th>Before</th><th>Requested</th><th>Confirmed</th><th>Result / Reason</th></tr></thead><tbody id="autoPidLog"></tbody></table></div>

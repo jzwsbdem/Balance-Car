@@ -170,7 +170,7 @@ static void LogicReplayEndRecord(LogicReplayError error)
     replayData.isSavedInFlash = 0;
     replayData.error = error;
     LogicReplaySyncPathMeta();
-    IndicatorTrigger(REPLAY_CUE_MS);
+    IndicatorBeep(REPLAY_CUE_MS);
 }
 
 static void LogicReplayReport(ReporterCode code)
@@ -283,7 +283,7 @@ uint8_t LogicReplaySetConfig(const LogicReplayConfig* next)
         return 0;
     if (!isfinite(next->speed) || next->speed < 0.05f || next->speed > 0.4f ||
         !isfinite(next->lookahead) || next->lookahead < 0.10f || next->lookahead > 0.35f ||
-        !isfinite(next->brakeMargin) || next->brakeMargin < 0.05f || next->brakeMargin > 0.5f)
+        !isfinite(next->brakeMargin) || next->brakeMargin < 0.0f)
         return 0;
 
     config = *next;
@@ -359,7 +359,7 @@ uint8_t LogicReplayRecordToggle()
     replayData.posY = 0.0f;
     replayData.remainingDistance = 0.0f;
     LogicReplaySyncPathMeta();
-    IndicatorTrigger(REPLAY_CUE_MS);
+    IndicatorBeep(REPLAY_CUE_MS);
     return 1;
 }
 
@@ -441,7 +441,7 @@ void LogicReplayStart()
     replayData.remainingDistance = replayData.totalDistance;
     replayData.isGoalValid = 0;
     replayData.goalError = 0.0f;
-    IndicatorTrigger(REPLAY_CUE_MS);
+    IndicatorBeep(REPLAY_CUE_MS);
 }
 
 void LogicReplayStop()
@@ -551,7 +551,7 @@ void LogicReplayTask()
             if (!isCapacityWarned && recorder.count >= RECORDER_WARN_POINTS)
             {
                 isCapacityWarned = 1;
-                IndicatorTrigger(500U);
+                IndicatorBeep(500U);
             }
         }
         return;
@@ -708,7 +708,7 @@ void LogicReplayTask()
             replayData.isGoalValid = 1;
             replayData.goalError = NavigatorDistanceTo(&navigator,
                 recorder.points[recorder.count - 1U].x, recorder.points[recorder.count - 1U].y);
-            IndicatorTrigger(REPLAY_CUE_MS);
+            IndicatorBeep(REPLAY_CUE_MS);
             LogicReplayBrake(ERR_NONE);
             LogicReplayCommand(0.0f, 0.0f);
             return;

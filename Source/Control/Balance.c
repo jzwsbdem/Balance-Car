@@ -14,7 +14,7 @@
 #include <stddef.h>
 
 #define BALANCE_PERIOD_MS 5U
-#define BALANCE_SPEED_MS 20U
+#define BALANCE_SPEED_MS 10U
 #define BALANCE_TIMEOUT_MS 30U
 #define BALANCE_START_PITCH MATH_DEG2RAD(5.0f)
 #define BALANCE_STOP_ANGLE MATH_DEG2RAD(30.0f)
@@ -37,6 +37,7 @@ static float commandSpeed;
 static float commandAccel;
 static float commandDecel;
 static float startBoost;
+static float speedFeedForward;
 static float commandSteering;
 static uint32_t controlTick;
 static uint32_t lastOutputCycle;
@@ -72,6 +73,7 @@ static float BalanceRampSpeed(float current, float target, float dt)
 static void BalanceReset()
 {
     PIDReset(&speedPID);
+    PIDSetIntegralEnabled(&speedPID, 1);
     PIDReset(&pitchPID);
     speedTime = 0.0f;
     if (speedFilter.isInitialized)
@@ -303,10 +305,22 @@ float BalanceGetStartBoost()
 
 uint8_t BalanceSetStartBoost(float boost)
 {
-    if (!isfinite(boost) || boost < 0.0f || boost > BALANCE_MAX_START_BOOST ||
-        balanceData.state != balanceStopped || balanceData.isOutputEnabled)
+    if (!isfinite(boost) || boost < 0.0f || boost > BALANCE_MAX_START_BOOST)
         return 0;
     startBoost = boost;
+    return 1;
+}
+
+float BalanceGetSpeedFeedForward()
+{
+    return speedFeedForward;
+}
+
+uint8_t BalanceSetSpeedFeedForward(float gain)
+{
+    if (!isfinite(gain) || fabsf(gain) > BALANCE_MAX_SPEED_FF)
+        return 0;
+    speedFeedForward = gain;
     return 1;
 }
 
@@ -373,8 +387,19 @@ uint8_t BalanceUpdate(const BalanceInput* input, float dt)
     speedTime += dt;
     if (speedTime >= BALANCE_SPEED_MS * 0.001f)
     {
-        if (!FLowPassUpdate(&speedFilter, input->speed, speedTime) ||
-            !PIDUpdate(&speedPID, balanceData.targetSpeed - speedFilter.value, 0.0f, speedTime))
+        float speedError;
+        uint8_t isBrakingLag;
+
+        if (!FLowPassUpdate(&speedFilter, input->speed, speedTime))
+        {
+            BalanceFault(ERR_BAL_CALC);
+            return 0;
+        }
+        speedError = balanceData.targetSpeed - speedFilter.value;
+        isBrakingLag = commandSpeed == 0.0f && balanceData.targetSpeed != 0.0f &&
+            balanceData.targetSpeed * speedFilter.value > 0.0f && speedError * speedFilter.value < 0.0f;
+        PIDSetIntegralEnabled(&speedPID, !isBrakingLag);
+        if (!PIDUpdate(&speedPID, speedError, 0.0f, speedTime))
         {
             BalanceFault(ERR_BAL_CALC);
             return 0;
@@ -391,7 +416,7 @@ uint8_t BalanceUpdate(const BalanceInput* input, float dt)
     }
     balanceData.filteredPitchRate = pitchRateFilter.value;
 
-    balanceDuty = pitchPID.output;
+    balanceDuty = MathClamp(pitchPID.output + speedFeedForward * balanceData.targetSpeed, -BALANCE_MAX_DUTY, BALANCE_MAX_DUTY);
     headroom = BALANCE_MAX_DUTY - fabsf(balanceDuty);
     if (headroom < 0.0f)
         headroom = 0.0f;
@@ -471,11 +496,17 @@ void BalanceTask()
 
     lastSampleTick = estimator->sampleTick;
 
-    if (balanceData.state == balanceWaiting && (fabsf(estimator->attitude.roll) > BALANCE_START_PITCH || !estimator->attitude.isCalibrated))
+    if (balanceData.state == balanceWaiting && (fabsf(estimator->attitude.roll) > BALANCE_START_PITCH ||
+        fabsf(estimator->attitude.sourcePitch - midPitch) > BALANCE_START_PITCH || !estimator->attitude.isCalibrated))
         return;
     if (balanceData.state == balanceRunning && fabsf(estimator->attitude.roll) > BALANCE_STOP_ANGLE)
     {
         faultCode = ERR_BAL_ROLL;
+        goto fault;
+    }
+    if (balanceData.state == balanceRunning && fabsf(estimator->attitude.sourcePitch - midPitch) > BALANCE_STOP_ANGLE)
+    {
+        faultCode = ERR_BAL_PITCH;
         goto fault;
     }
 
@@ -605,18 +636,12 @@ BalanceFilterConfig BalanceGetFilterConfig()
 
 uint8_t BalanceSetFilterConfig(const BalanceFilterConfig* config)
 {
-    if (!config || balanceData.state != balanceStopped || balanceData.isOutputEnabled ||
+    if (!config ||
         !isfinite(config->speedTau) || config->speedTau < 0.001f || config->speedTau > 1.0f ||
         !isfinite(config->pitchRateTau) || config->pitchRateTau < 0.001f || config->pitchRateTau > 0.1f)
         return 0;
-    const EstimatorData* input = EstimatorGet();
-    if (config->speedTau != filterConfig.speedTau)
-        FLowPassInit(&speedFilter, config->speedTau, input->odometry.isValid ? input->odometry.speed : 0.0f);
-    if (config->pitchRateTau != filterConfig.pitchRateTau)
-    {
-        FLowPassInit(&pitchRateFilter, config->pitchRateTau, input->attitude.isValid ? input->attitude.pitchRate : 0.0f);
-        balanceData.filteredPitchRate = pitchRateFilter.value;
-    }
+    speedFilter.tau = config->speedTau;
+    pitchRateFilter.tau = config->pitchRateTau;
     filterConfig = *config;
     return 1;
 }

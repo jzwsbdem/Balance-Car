@@ -4,11 +4,15 @@
 #include "Motion.h"
 #include "Scheduler.h"
 #include "Timer.h"
-#include <math.h>
 
 #define LOGIC_HOLD_PERIOD_MS 5U
+#define LOGIC_HOLD_SETTLE_MS 300U
+#define LOGIC_HOLD_STOP_SPEED_EPS 0.03f
 
 static Anchor anchor;
+static Steering steering;
+static MotionSettle settle;
+static uint32_t headingTick;
 static LogicHoldData holdData;
 static uint8_t isInitialized;
 
@@ -16,13 +20,15 @@ static void LogicHoldReset()
 {
     TaskUnregister(LogicHoldTask);
     holdData = (LogicHoldData){0};
+    settle = (MotionSettle){0};
+    SteeringReset(&steering);
 }
 
 uint8_t LogicHoldInit()
 {
     isInitialized = 0;
     LogicHoldReset();
-    if (!AnchorInit(&anchor))
+    if (!AnchorInit(&anchor) || !SteeringInit(&steering))
         return 0;
 
     isInitialized = 1;
@@ -63,8 +69,10 @@ void LogicHoldStop()
 void LogicHoldTask()
 {
     const BalanceData* balance = BalanceGet();
+    const EstimatorData* input;
     uint32_t now;
     uint32_t previousTick;
+    float steeringDuty;
 
     if (!isInitialized || !holdData.isActive)
         return;
@@ -81,6 +89,21 @@ void LogicHoldTask()
     {
         holdData.targetPosition = MotionCapturePosition(&anchor, balance->currentPosition, now,
             &holdData.isPositionSet);
+        return;
+    }
+
+    input = EstimatorGet();
+    if (steering.data.mode == steeringOff &&
+        MotionIsSettled(&settle, balance->currentSpeed, LOGIC_HOLD_STOP_SPEED_EPS, now, LOGIC_HOLD_SETTLE_MS))
+        MotionCaptureHeading(&steering, input->attitude.yaw, now, &headingTick);
+
+    if (steering.data.mode == steeringYawHold)
+    {
+        if (!MotionHoldPose(&anchor, &steering, input, now, &headingTick, &holdData.targetSpeed, &steeringDuty))
+        {
+            ReporterSet(reporterHold, ERR_HOLD_COMMAND);
+            LogicHoldStop();
+        }
         return;
     }
 

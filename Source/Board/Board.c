@@ -92,7 +92,7 @@ const LED led2 = { CAR_LED2_GPIO_Port, CAR_LED2_Pin, 0 };
 #pragma endregion
 
 #pragma region BUZZER
-const Buzzer buzzer = { BUZZER_GPIO_Port, BUZZER_Pin, 1 };
+const Buzzer buzzer = { BUZZER_GPIO_Port, BUZZER_Pin, 0 };
 #pragma endregion
 
 #pragma region KEY

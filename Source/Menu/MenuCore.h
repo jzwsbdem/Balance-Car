@@ -56,6 +56,9 @@ typedef enum
     pageKalman,
     pageMahony,
     pageReference,
+    pageLoop1Parking,
+    pageLoop2Parking,
+    pageSpeedFeedForward,
     pageCount
 }
 MenuPage;

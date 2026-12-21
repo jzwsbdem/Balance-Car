@@ -22,6 +22,10 @@ window.ConsoleApp.Protocol = {
   FRAME_SYNC: 0x11,
   SYNC_PITCH_SOURCE: 0x01,
   SYNC_REMOTE_RAMP: 0x02,
+  SYNC_YAW_RATE_EXTRA: 0x04,
+  SYNC_TURN_LEAD: 0x08,
+  SYNC_GOAL_DECEL: 0x10,
+  SYNC_SPEED_FF: 0x20,
   FRAME_PID_SET_V2: 0x14,
   FRAME_CMD: 0x13,
   FRAME_REMOTE: 0x15,
@@ -243,7 +247,7 @@ window.ConsoleApp.CommandRequests = class CommandRequests {
   send(type, data, timeout = 1200) {
     const id = this.nextId = (this.nextId + 1) & 0xffff;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.fail(id, "Device did not confirm"), timeout);
+      const timer = setTimeout(() => this.fail(id, "Device did not confirm", "TimeoutError"), timeout);
       this.pending.set(id, { type, timer, resolve, reject });
       this.link.sendFrame(type, [...data, id & 0xff, id >> 8]).then((sent) => {
         if (!sent) this.fail(id, "Command not sent");
@@ -261,12 +265,12 @@ window.ConsoleApp.CommandRequests = class CommandRequests {
     request.resolve({ code: payload[3], effective: view.getFloat32(4, true) });
   }
 
-  fail(id, reason) {
+  fail(id, reason, name = "Error") {
     const request = this.pending.get(id);
     if (!request) return;
     clearTimeout(request.timer);
     this.pending.delete(id);
-    request.reject(new Error(reason));
+    request.reject(Object.assign(new Error(reason), {name}));
   }
 
   reset(reason) {

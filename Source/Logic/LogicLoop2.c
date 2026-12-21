@@ -18,19 +18,30 @@
 #define LOOP2_LAP_TIME_LIMIT_MS 35000U
 #define LOOP2_BRAKE_RESERVE_MS 1000U
 #define LOOP2_GREY_MAX_AGE_MS 65U
-#define LOOP2_LINE_LOST_MS 500U
 #define LOOP2_LINE_CONFIRM_FRAMES 3U
+#define LOOP2_RECOVERY_MS 600U
+#define LOOP2_RECOVERY_DIST_M 0.10f
+#define LOOP2_RECOVERY_SPEED 0.12f
+#define LOOP2_RECOVERY_YAW_RATE 1.4f
+#define LOOP2_LINE_SIDE_MIN 0.12f
+#define LOOP2_LINE_EXIT_CENTER 0.30f
+#define LOOP2_ROLLING_EXIT_RADIUS_M 0.12f
+#define LOOP2_ROLLING_EXIT_ANGLE MATH_DEG2RAD(12.0f)
+#define LOOP2_STEERING_BLEND_S 0.08f
 
-
-#define LOOP2_DIAG_EARLY_M 0.230625f
-#define LOOP2_DIAG_LATE_M 0.219375f
+#define LOOP2_DIAG_EARLY_M 0.23f
+#define LOOP2_DIAG_LATE_M 0.22f
+#define LOOP2_DIAG_LOOKAHEAD_M 0.10f
+#define LOOP2_DIAG_SPEED_BLEND_M 0.20f
+#define LOOP2_DIAG_INWARD_BIAS_M 0.020f
+#define LOOP2_DIAG_INWARD_BLEND_M 0.40f
+#define LOOP2_ARC_ENTRY_BLEND_M 0.12f
+#define LOOP2_ARC_JOIN_M 0.075f
 #define LOOP2_EXIT_EARLY_M 0.156637f
 #define LOOP2_EXIT_LATE_M 0.193363f
 #define LOOP2_EXIT_EARLY_DEG 15.0f
 #define LOOP2_EXIT_LATE_DEG 20.0f
 
-#define LOOP2_DIAG_ENTRY_MIN (TRACK_DIAGONAL_LENGTH_M - LOOP2_DIAG_EARLY_M)
-#define LOOP2_DIAG_ENTRY_MAX (TRACK_DIAGONAL_LENGTH_M + LOOP2_DIAG_LATE_M)
 #define LOOP2_EXIT_MIN_DIST (TRACK_ARC_LENGTH_M - LOOP2_EXIT_EARLY_M)
 #define LOOP2_EXIT_MAX_DIST (TRACK_ARC_LENGTH_M + LOOP2_EXIT_LATE_M)
 #define LOOP2_EXIT_MIN_YAW (TRACK_ARC_ANGLE_RAD - MATH_DEG2RAD(LOOP2_EXIT_EARLY_DEG))
@@ -41,6 +52,7 @@
 #define LOOP2_SPEED_ALIGN 0.06f
 #define LOOP2_BRAKE_MARGIN 0.25f
 #define LOOP2_DEFAULT_LAPS 4.0f
+#define LOOP2_DEFAULT_TURN_LEAD_M 0.15f
 #define LOOP2_STOP_SPEED_EPS 0.03f
 #define LOOP2_APPROACH_SPEED 0.05f
 #define LOOP2_GOAL_TOLERANCE_M 0.05f
@@ -51,9 +63,15 @@
 #define LOOP2_POINT_RADIUS_M 0.23f
 
 #define LOOP2_TURN_SIGN (-1.0f)
-#define LOOP2_CORRECTION_ALPHA 0.25f
+#define LOOP2_CORRECTION_ALPHA_X 0.25f
+#define LOOP2_CORRECTION_ALPHA_Y_ENTRY 0.70f
+#define LOOP2_CORRECTION_ALPHA_Y_EXIT 0.90f
 
-static LogicLoop2Route route = { LOOP2_SPEED_STRAIGHT, LOOP2_SPEED_ARC, LOOP2_BRAKE_MARGIN, LOOP2_DEFAULT_LAPS };
+static LogicLoop2Route route =
+{
+    LOOP2_SPEED_STRAIGHT, LOOP2_SPEED_ARC, LOOP2_BRAKE_MARGIN, LOOP2_DEFAULT_LAPS,
+    LOOP2_DEFAULT_TURN_LEAD_M, MOTION_DEFAULT_GOAL_DECEL
+};
 static LogicLoop2Data loopData;
 static Anchor anchor;
 static Tracker tracker;
@@ -66,9 +84,20 @@ static uint32_t lineTick;
 static uint32_t segmentTick;
 static float segmentStartPos;
 static float segmentStartYaw;
+static float arcEntrySpeed;
+static TrackDiagonal diagonal;
 static float lineCorrection;
+static float lastLinePosition;
+static float recoveryStartPos;
+static float recoveryYawRate;
+static uint32_t recoveryTick;
 static uint8_t lineFrames;
+static uint8_t recoveryFrames;
+static uint8_t hasLine;
+static uint8_t isRecovering;
+static uint8_t segmentHadRecovery;
 static MotionSettle settle;
+static MotionParking parking;
 static uint8_t isPositionCaptured;
 static uint8_t isInitialized;
 
@@ -89,6 +118,16 @@ static uint8_t LogicLoop2TargetLaps()
 
 static void LogicLoop2EnterSegment(LogicLoop2State state, const EstimatorData* input, uint32_t now, uint8_t triggerCue)
 {
+    hasLine = state == loop2SegCB || state == loop2SegDA;
+    isRecovering = 0;
+    segmentHadRecovery = 0;
+    if (!hasLine)
+    {
+        lineTick = now;
+        lineCorrection = 0.0f;
+        lastLinePosition = 0.0f;
+        TrackerReset(&tracker);
+    }
     loopData.state = state;
     segmentTick = now;
     segmentStartPos = input->odometry.position;
@@ -96,9 +135,6 @@ static void LogicLoop2EnterSegment(LogicLoop2State state, const EstimatorData* i
     loopData.segmentDistance = 0.0f;
     loopData.segmentYaw = 0.0f;
     lineFrames = 0;
-    lineTick = now;
-    lineCorrection = 0.0f;
-    TrackerReset(&tracker);
     if (triggerCue)
         IndicatorTrigger(LOOP2_CUE_MS);
 }
@@ -139,8 +175,22 @@ static void LogicLoop2Brake(LogicLoop2Error error)
 
 static void LogicLoop2Command(float speed, float duty)
 {
-    if (!MotionCommand(speed, duty, &loopData.targetSpeed, &loopData.steeringDuty))
+    float decel = BALANCE_DEFAULT_DECEL;
+    if (loopData.state == loop2Stopping)
+    {
+        decel = MotionParkDecel(loopData.error == ERR_NONE ? route.goalDecel : MOTION_DEFAULT_GOAL_DECEL, BalanceGet());
+        duty = MotionParkSteering(loopData.steeringDuty);
+    }
+    else if (loopData.state == loop2SegDA && parking.brakeDistance > 0.0f)
+        decel = MotionParkDecel(route.goalDecel, BalanceGet());
+
+    if (!BalanceSetSpeedWithRamp(speed, BALANCE_DEFAULT_ACCEL, decel) || !BalanceSetSteering(duty))
+    {
         LogicLoop2BalanceFailed(ERR_L2_COMMAND);
+        return;
+    }
+    loopData.targetSpeed = speed;
+    loopData.steeringDuty = duty;
 }
 
 static void LogicLoop2UpdateLine(const GreyscaleData* grey)
@@ -149,6 +199,114 @@ static void LogicLoop2UpdateLine(const GreyscaleData* grey)
     lineCorrection = TrackerUpdateCorrection(&tracker, grey, &lineTick);
     loopData.linePosition = tracker.data.position;
     loopData.isLineDetected = tracker.data.isLineDetected;
+}
+
+static uint8_t LogicLoop2RecoverLine(float pos, uint32_t now, uint8_t isNewFrame, ReporterCode error,
+                                    float* speed, float* yawRate)
+{
+    if (!isRecovering)
+    {
+        if (loopData.isLineDetected)
+        {
+            hasLine = 1;
+            lastLinePosition = loopData.linePosition;
+            return 0;
+        }
+        if (!hasLine)
+            return 0;
+
+        isRecovering = 1;
+        segmentHadRecovery = 1;
+        recoveryFrames = 0;
+        recoveryStartPos = pos;
+        recoveryTick = now;
+        recoveryYawRate = fabsf(lastLinePosition) >= LOOP2_LINE_SIDE_MIN ?
+            copysignf(LOOP2_RECOVERY_YAW_RATE, -lastLinePosition) : *yawRate;
+    }
+
+    if (isNewFrame)
+        recoveryFrames = loopData.isLineDetected ? recoveryFrames + 1U : 0U;
+    if (recoveryFrames >= LOOP2_LINE_CONFIRM_FRAMES)
+    {
+        isRecovering = 0;
+        lastLinePosition = loopData.linePosition;
+        return 0;
+    }
+    if (now - recoveryTick >= LOOP2_RECOVERY_MS || fabsf(pos - recoveryStartPos) >= LOOP2_RECOVERY_DIST_M)
+        LogicLoop2Brake(error);
+
+    *speed = fminf(*speed, LOOP2_RECOVERY_SPEED);
+    float blend = (float)recoveryFrames / LOOP2_LINE_CONFIRM_FRAMES;
+    *yawRate = recoveryYawRate + blend * (*yawRate - recoveryYawRate);
+    return 1;
+}
+
+static float LogicLoop2Blend(float value)
+{
+    float ratio = MathClamp(value, 0.0f, 1.0f);
+    return ratio * ratio * (3.0f - 2.0f * ratio);
+}
+
+static void LogicLoop2CorrectPose(float refX, float refY, float alphaX, float alphaY)
+{
+    NavigatorCorrect(&navigator, refX, navigator.pose.y, alphaX);
+    NavigatorCorrect(&navigator, navigator.pose.x, refY, alphaY);
+}
+
+static uint8_t LogicLoop2CanLeaveArc(float dist, float yawDelta, float distToGoal, float yawError, uint8_t isFinalArc)
+{
+    if (loopData.isLineDetected || dist < LOOP2_EXIT_MIN_DIST)
+        return 0;
+
+    if (!isFinalArc && distToGoal <= LOOP2_ROLLING_EXIT_RADIUS_M && yawError <= LOOP2_ROLLING_EXIT_ANGLE)
+        return 1;
+
+    return fabsf(lastLinePosition) <= LOOP2_LINE_EXIT_CENTER && yawDelta >= LOOP2_EXIT_MIN_YAW &&
+        yawError <= LOOP2_STRAIGHT_ALIGN_ANGLE && distToGoal <= LOOP2_POINT_RADIUS_M;
+}
+
+static float LogicLoop2TurnToPoint(float targetX, float targetY, float speed, float* yawError)
+{
+    float targetYaw = NavigatorHeadingTo(&navigator, targetX, targetY);
+    float distance = NavigatorDistanceTo(&navigator, targetX, targetY);
+    *yawError = SteeringWrapAngle(targetYaw - navigator.baseYaw - navigator.pose.yaw);
+    return 2.0f * speed * sinf(MathClamp(*yawError, -MATH_PI / 2.0f, MATH_PI / 2.0f)) /
+        fmaxf(distance, LOOP2_DIAG_LOOKAHEAD_M);
+}
+
+static float LogicLoop2LeadTurn(float remaining, float goalX, float goalY, float direction, float speed, float yawRate)
+{
+    if (route.turnLead <= 0.0f || remaining >= route.turnLead)
+        return yawRate;
+
+    float angle = LOOP2_DIAG_LOOKAHEAD_M / TRACK_ARC_RADIUS_M;
+    float targetX = goalX + direction * TRACK_ARC_RADIUS_M * sinf(angle);
+    float targetY = goalY + copysignf(TRACK_ARC_RADIUS_M * (1.0f - cosf(angle)),
+        goalY < 0.0f ? 1.0f : -1.0f);
+    float yawError;
+    float previewRate = LogicLoop2TurnToPoint(targetX, targetY, speed, &yawError);
+    float blend = LogicLoop2Blend(1.0f - remaining / route.turnLead);
+    return yawRate + blend * (previewRate - yawRate);
+}
+
+static float LogicLoop2FollowDiagonal(float goalX, float direction, float remaining, float speed, float* yawError)
+{
+    float ahead = LOOP2_DIAG_LOOKAHEAD_M - fminf(remaining, TRACK_STRAIGHT_LENGTH_M);
+    float targetX = goalX + direction * ahead;
+    float targetY;
+    float inwardBias = LOOP2_DIAG_INWARD_BIAS_M *
+        LogicLoop2Blend(1.0f - remaining / LOOP2_DIAG_INWARD_BLEND_M);
+
+    if (ahead <= 0.0f)
+        targetY = TrackDiagonalY(&diagonal, TRACK_STRAIGHT_LENGTH_M + ahead);
+    else
+    {
+        float turn = ahead / TRACK_ARC_RADIUS_M;
+        targetX = goalX + direction * TRACK_ARC_RADIUS_M * sinf(turn);
+        targetY = -TRACK_WIDTH_M + TRACK_ARC_RADIUS_M * (1.0f - cosf(turn));
+    }
+
+    return LogicLoop2TurnToPoint(targetX, targetY + inwardBias, speed, yawError);
 }
 
 LogicLoop2Route LogicLoop2GetRoute()
@@ -162,8 +320,10 @@ uint8_t LogicLoop2SetRoute(const LogicLoop2Route* config)
         return 0;
     if (!isfinite(config->straightSpeed) || config->straightSpeed < 0.05f || config->straightSpeed > 0.4f ||
         !isfinite(config->arcSpeed) || config->arcSpeed < 0.05f || config->arcSpeed > 0.4f ||
-        !isfinite(config->brakeMargin) || config->brakeMargin < 0.0f || config->brakeMargin > 0.5f ||
-        !isfinite(config->laps) || config->laps < 1.0f || config->laps > 4.0f)
+        !isfinite(config->brakeMargin) || config->brakeMargin < 0.0f ||
+        !isfinite(config->laps) || config->laps < 1.0f || config->laps > 4.0f ||
+        !isfinite(config->turnLead) || config->turnLead < 0.0f ||
+        !isfinite(config->goalDecel) || config->goalDecel < 0.01f)
         return 0;
 
     route = *config;
@@ -180,6 +340,7 @@ uint8_t LogicLoop2Init()
 
     loopData = (LogicLoop2Data){0};
     loopData.targetLaps = LogicLoop2TargetLaps();
+    diagonal = TrackDiagonalCalculate();
     isInitialized = 1;
     return 1;
 }
@@ -239,6 +400,7 @@ void LogicLoop2Start()
 
     SteeringReset(&steering);
     NavigatorReset(&navigator, input->odometry.position, input->attitude.yaw);
+    parking = (MotionParking){0};
 
     greyFrame = grey->frame;
     startTick = now;
@@ -276,7 +438,6 @@ void LogicLoop2Task()
     const GreyscaleData* grey;
     SteeringInput steerInput;
     LogicLoop2State state;
-    LogicLoop2State next;
     uint32_t now;
     uint32_t elapsed;
     uint32_t maxTimeMs;
@@ -290,7 +451,16 @@ void LogicLoop2Task()
     float yawErr;
     float distToGoal;
     float arcSign;
+    float direction;
+    float arcEntryYaw;
+    float remaining;
+    float blend;
+    float steerSpeed;
+    float targetYawRate = 0.0f;
     uint8_t isNewFrame;
+    uint8_t canFindLine;
+    uint8_t isLeavingArc;
+    uint8_t isFinalArc;
 
     if (!loopData.isActive)
         return;
@@ -310,17 +480,22 @@ void LogicLoop2Task()
     {
         if (!isPositionCaptured)
         {
-            loopData.targetPosition = MotionCapturePosition(&anchor, input->odometry.position, now,
-                &loopData.isPositionSet);
+            loopData.targetPosition = MotionCapturePosition(&anchor, input->odometry.position, now, &loopData.isPositionSet);
             isPositionCaptured = 1;
         }
-        if (MotionIsSettled(&settle, input->odometry.speed, LOOP2_STOP_SPEED_EPS, now, LOOP2_SETTLE_MS))
+        if (!MotionHold(&anchor, input->odometry.position, now, &loopData.targetSpeed, &loopData.steeringDuty))
+            LogicLoop2BalanceFailed(ERR_L2_HOLD);
+        else if (MotionIsSettled(&settle, input->odometry.speed, LOOP2_STOP_SPEED_EPS, now, LOOP2_SETTLE_MS))
+        {
+            MotionCaptureHeading(&steering, input->attitude.yaw, now, &lastTick);
             loopData.state = loop2Ready;
+        }
+        return;
     }
 
-    if (loopData.state == loop2Waiting || loopData.state == loop2Ready || loopData.state == loop2Finished || loopData.state == loop2Fault)
+    if (loopData.state == loop2Ready || loopData.state == loop2Finished || loopData.state == loop2Fault)
     {
-        if (!MotionHold(&anchor, input->odometry.position, now, &loopData.targetSpeed, &loopData.steeringDuty))
+        if (!MotionHoldPose(&anchor, &steering, input, now, &lastTick, &loopData.targetSpeed, &loopData.steeringDuty))
             LogicLoop2BalanceFailed(ERR_L2_HOLD);
         return;
     }
@@ -344,13 +519,12 @@ void LogicLoop2Task()
             LogicLoop2Report(loopData.error);
         }
         LogicLoop2Command(0.0f, 0.0f);
-        if (loopData.isActive && MotionIsSettled(&settle, input->odometry.speed, LOOP2_STOP_SPEED_EPS, now, LOOP2_SETTLE_MS))
+        if (loopData.isActive && MotionParkIsSettled(&settle, input, LOOP2_STOP_SPEED_EPS, now, LOOP2_SETTLE_MS))
         {
             if (loopData.error == ERR_NONE && loopData.goalError > LOOP2_GOAL_TOLERANCE_M)
                 loopData.error = ERR_L2_GOAL;
             LogicLoop2Report(loopData.error);
-            loopData.targetPosition = MotionCapturePosition(&anchor, input->odometry.position, now,
-                &loopData.isPositionSet);
+            loopData.targetPosition = MotionCapturePose(&anchor, &steering, input, now, &lastTick, &loopData.isPositionSet);
             loopData.state = loopData.error == ERR_NONE ? loop2Finished : loop2Fault;
         }
         return;
@@ -395,28 +569,13 @@ void LogicLoop2Task()
     switch (state)
     {
         case loop2AlignA:
-        case loop2AlignB:
-        case loop2AlignC:
-        case loop2AlignD:
-
-            if (state == loop2AlignA || state == loop2AlignB)
-            {
-                goalX = state == loop2AlignA ? TRACK_STRAIGHT_LENGTH_M : -TRACK_STRAIGHT_LENGTH_M;
-                targetYaw = atan2f(LOOP2_TURN_SIGN * TRACK_WIDTH_M, goalX);
-                next = state == loop2AlignA ? loop2SegAC : loop2SegBD;
-            }
-            else
-            {
-                targetYaw = state == loop2AlignC ? 0.0f : TRACK_ARC_ANGLE_RAD;
-                next = state == loop2AlignC ? loop2SegCB : loop2SegDA;
-            }
-            targetYaw += navigator.baseYaw;
+            targetYaw = navigator.baseYaw;
             SteeringSetYawTarget(&steering, targetYaw);
             yawErr = fabsf(SteeringWrapAngle(targetYaw - input->attitude.yaw));
             loopData.segmentYaw = yawErr;
             if (yawErr <= LOOP2_ALIGN_ANGLE && fabsf(input->attitude.yawRate) <= LOOP2_ALIGN_RATE &&
                 fabsf(input->odometry.speed) <= LOOP2_STOP_SPEED_EPS)
-                LogicLoop2EnterSegment(next, input, now, 0);
+                LogicLoop2EnterSegment(loop2SegAC, input, now, 0);
             else if (now - segmentTick >= LOOP2_ALIGN_TIMEOUT_MS)
                 LogicLoop2Brake(ERR_L2_ALIGN_TIMEOUT);
             break;
@@ -424,74 +583,108 @@ void LogicLoop2Task()
         case loop2SegAC:
         case loop2SegBD:
             goalX = state == loop2SegAC ? TRACK_STRAIGHT_LENGTH_M : 0.0f;
-            goalY = LOOP2_TURN_SIGN * TRACK_WIDTH_M;
+            goalY = -TRACK_WIDTH_M;
+            direction = state == loop2SegAC ? 1.0f : -1.0f;
+            arcEntryYaw = navigator.baseYaw + (state == loop2SegAC ? 0.0f : TRACK_ARC_ANGLE_RAD);
             distToGoal = NavigatorDistanceTo(&navigator, goalX, goalY);
-
-            targetYaw = distToGoal <= LOOP2_POINT_RADIUS_M
-                ? navigator.baseYaw + atan2f(goalY, state == loop2SegAC ? TRACK_STRAIGHT_LENGTH_M : -TRACK_STRAIGHT_LENGTH_M)
-                : NavigatorHeadingTo(&navigator, goalX, goalY);
-            SteeringSetYawTarget(&steering, targetYaw);
-            yawErr = fabsf(SteeringWrapAngle(targetYaw - input->attitude.yaw));
-            loopData.segmentYaw = yawErr;
-            speed = route.straightSpeed;
-            if (distToGoal <= fmaxf(route.brakeMargin, LOOP2_POINT_RADIUS_M))
-                speed = fminf(route.arcSpeed, speed);
-            if (yawErr > LOOP2_STRAIGHT_ALIGN_ANGLE)
-                speed = fminf(LOOP2_SPEED_ALIGN, speed);
-
-            if (dist > LOOP2_DIAG_ENTRY_MAX)
-                LogicLoop2Brake(ERR_L2_ENTRY);
-            else if (isNewFrame)
+            remaining = direction * (goalX - navigator.pose.x);
+            canFindLine = dist >= diagonal.length - LOOP2_DIAG_EARLY_M && distToGoal <= LOOP2_POINT_RADIUS_M;
+            if (isNewFrame)
             {
-                lineFrames = dist >= LOOP2_DIAG_ENTRY_MIN && distToGoal <= LOOP2_POINT_RADIUS_M &&
-                    loopData.isLineDetected ? lineFrames + 1U : 0U;
-                if (lineFrames >= LOOP2_LINE_CONFIRM_FRAMES)
-                {
-                    NavigatorCorrect(&navigator, goalX, goalY, LOOP2_CORRECTION_ALPHA);
-                    LogicLoop2EnterSegment(state == loop2SegAC ? loop2AlignC : loop2AlignD, input, now, 1);
-                }
+                if (!canFindLine || !loopData.isLineDetected)
+                    lineFrames = 0;
+                else if (lineFrames < LOOP2_LINE_CONFIRM_FRAMES)
+                    lineFrames++;
+            }
+
+            blend = LogicLoop2Blend(fminf(dist, remaining) / LOOP2_DIAG_SPEED_BLEND_M);
+            speed = route.arcSpeed + blend * (route.straightSpeed - route.arcSpeed);
+            steerSpeed = MathClamp(balance->targetSpeed, 0.0f, speed);
+            targetYawRate = LogicLoop2FollowDiagonal(goalX, direction, remaining, steerSpeed, &yawErr);
+            loopData.segmentYaw = fabsf(yawErr);
+            blend = LogicLoop2Blend((loopData.segmentYaw - LOOP2_STRAIGHT_ALIGN_ANGLE) / MATH_DEG2RAD(40.0f));
+            speed += blend * (fminf(speed, LOOP2_SPEED_ALIGN) - speed);
+
+            blend = LogicLoop2Blend(1.0f - distToGoal / LOOP2_POINT_RADIUS_M) *
+                ((float)lineFrames / LOOP2_LINE_CONFIRM_FRAMES);
+            arcSign = direction;
+            targetYawRate += blend * (arcSign * MathClamp(balance->targetSpeed, 0.0f, speed) /
+                TRACK_ARC_RADIUS_M - targetYawRate);
+            targetYawRate = LogicLoop2LeadTurn(remaining, goalX, goalY, direction, steerSpeed, targetYawRate);
+            targetYawRate += blend * lineCorrection;
+
+            if ((canFindLine || hasLine) && LogicLoop2RecoverLine(dist, now, isNewFrame,
+                ERR_L2_ENTRY, &speed, &targetYawRate))
+                break;
+            if (dist > diagonal.length + LOOP2_DIAG_LATE_M)
+            {
+                LogicLoop2Brake(ERR_L2_ENTRY);
+                break;
+            }
+
+            if (lineFrames >= LOOP2_LINE_CONFIRM_FRAMES && remaining <= LOOP2_ARC_JOIN_M &&
+                fabsf(SteeringWrapAngle(arcEntryYaw - input->attitude.yaw)) <= LOOP2_STRAIGHT_ALIGN_ANGLE)
+            {
+                arcEntrySpeed = speed;
+                LogicLoop2CorrectPose(goalX, goalY, LOOP2_CORRECTION_ALPHA_X, LOOP2_CORRECTION_ALPHA_Y_ENTRY);
+                state = state == loop2SegAC ? loop2SegCB : loop2SegDA;
+                LogicLoop2EnterSegment(state, input, now, 1);
             }
             break;
 
         case loop2SegCB:
         case loop2SegDA:
             arcSign = state == loop2SegCB ? -LOOP2_TURN_SIGN : LOOP2_TURN_SIGN;
+            isFinalArc = state == loop2SegDA && loopData.currentLap == loopData.targetLaps;
             yawDelta = arcSign * (input->attitude.yaw - segmentStartYaw);
             loopData.segmentYaw = yawDelta;
             speed = route.arcSpeed;
-            if (state == loop2SegDA && loopData.currentLap == loopData.targetLaps)
-                speed = MotionApproachSpeed(speed, TRACK_ARC_LENGTH_M - dist, route.brakeMargin, LOOP2_APPROACH_SPEED);
-            SteeringSetYawRateTarget(&steering,
-                arcSign * MathClamp(balance->targetSpeed, 0.0f, speed) / TRACK_ARC_RADIUS_M + lineCorrection);
+            blend = LogicLoop2Blend(dist / LOOP2_ARC_ENTRY_BLEND_M);
+            speed = arcEntrySpeed + blend * (speed - arcEntrySpeed);
+            if (isFinalArc)
+                speed = MotionParkApproach(&parking, speed, input->odometry.speed, TRACK_ARC_LENGTH_M - dist,
+                    route.brakeMargin, route.goalDecel, LOOP2_APPROACH_SPEED);
+            steerSpeed = MathClamp(balance->targetSpeed, 0.0f, speed);
+            targetYawRate = arcSign * steerSpeed / TRACK_ARC_RADIUS_M;
 
             goalX = state == loop2SegCB ? TRACK_STRAIGHT_LENGTH_M : 0.0f;
             targetYaw = navigator.baseYaw + (state == loop2SegCB ? TRACK_ARC_ANGLE_RAD : 0.0f);
             yawErr = fabsf(SteeringWrapAngle(targetYaw - input->attitude.yaw));
             distToGoal = NavigatorDistanceTo(&navigator, goalX, 0.0f);
-            if (dist > LOOP2_EXIT_MAX_DIST || yawDelta > LOOP2_EXIT_MAX_YAW || now - lineTick > LOOP2_LINE_LOST_MS)
+            if (!isFinalArc)
+            {
+                remaining = TRACK_ARC_LENGTH_M - dist;
+                if (dist > TRACK_ARC_LENGTH_M / 2.0f)
+                    remaining = TRACK_ARC_RADIUS_M * atan2f(arcSign * (navigator.pose.x - goalX),
+                        navigator.pose.y + TRACK_ARC_RADIUS_M);
+                targetYawRate = LogicLoop2LeadTurn(remaining, goalX, 0.0f, -arcSign, steerSpeed, targetYawRate);
+            }
+            targetYawRate += lineCorrection;
+            isLeavingArc = LogicLoop2CanLeaveArc(dist, yawDelta, distToGoal, yawErr, isFinalArc);
+            if (isLeavingArc)
+                isRecovering = 0;
+            if (!isLeavingArc && LogicLoop2RecoverLine(dist, now, isNewFrame, EXC_L2_EXIT, &speed, &targetYawRate))
+            {
+                lineFrames = 0;
+                break;
+            }
+            if (!isLeavingArc && (dist > LOOP2_EXIT_MAX_DIST || yawDelta > LOOP2_EXIT_MAX_YAW))
             {
                 LogicLoop2Brake(EXC_L2_EXIT);
                 break;
             }
             if (isNewFrame)
-            {
-                lineFrames = dist >= LOOP2_EXIT_MIN_DIST && yawDelta >= LOOP2_EXIT_MIN_YAW &&
-                    yawErr <= LOOP2_STRAIGHT_ALIGN_ANGLE && distToGoal <= LOOP2_POINT_RADIUS_M &&
-                    !loopData.isLineDetected ? lineFrames + 1U : 0U;
-            }
+                lineFrames = isLeavingArc ? lineFrames + 1U : 0U;
             if (lineFrames < LOOP2_LINE_CONFIRM_FRAMES)
                 break;
 
-            if (state == loop2SegCB)
+            if (!isFinalArc)
             {
-                NavigatorCorrect(&navigator, goalX, 0.0f, LOOP2_CORRECTION_ALPHA);
-                LogicLoop2EnterSegment(loop2AlignB, input, now, 1);
-            }
-            else if (loopData.currentLap < loopData.targetLaps)
-            {
-                NavigatorCorrect(&navigator, goalX, 0.0f, LOOP2_CORRECTION_ALPHA);
-                loopData.currentLap++;
-                LogicLoop2EnterSegment(loop2AlignA, input, now, 1);
+                LogicLoop2CorrectPose(goalX, 0.0f, LOOP2_CORRECTION_ALPHA_X, LOOP2_CORRECTION_ALPHA_Y_EXIT);
+                if (state == loop2SegDA)
+                    loopData.currentLap++;
+                state = state == loop2SegCB ? loop2SegBD : loop2SegAC;
+                LogicLoop2EnterSegment(state, input, now, 1);
             }
             else
             {
@@ -513,6 +706,12 @@ void LogicLoop2Task()
         return;
     }
 
+    if (state != loop2AlignA)
+    {
+        float currentYawRate = steering.data.targetYawRate;
+        blend = MathClamp(dt / LOOP2_STEERING_BLEND_S, 0.0f, 1.0f);
+        SteeringSetYawRateTarget(&steering, currentYawRate + blend * (targetYawRate - currentYawRate));
+    }
     steerInput.yaw = input->attitude.yaw;
     steerInput.yawRate = input->attitude.yawRate;
     if (!SteeringUpdate(&steering, &steerInput, dt))

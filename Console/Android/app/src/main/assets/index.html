@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' file:; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; connect-src 'none'">
+  <title>Balance Car Console</title>
+  <link rel="stylesheet" href="desktop-theme.css">
+  <link rel="stylesheet" href="mobile.css">
+</head>
+<body>
+  <header><span class="brand-tag" aria-hidden="true">SYS</span><strong>BALANCE CAR CONSOLE</strong><span id="linkStatus" role="status">DISCONNECTED</span><button id="connect" class="accent">BLE CONNECT</button></header>
+  <main>
+    <section class="panel scope">
+      <div class="heading"><strong>WAVEFORM</strong><div class="tools">
+        <select id="signal" aria-label="Waveform group"><option value="pitch">PITCH</option><option value="speed">SPEED</option><option value="filter">FILTER</option><option value="position">POSITION</option><option value="duty">DUTY</option><option value="yaw">YAW</option><option value="rate">RATE</option><option value="line">LINE</option></select>
+        <button id="freeze" aria-pressed="false">FREEZE</button><button id="clearScope">CLR</button>
+      </div></div>
+      <canvas id="scope"></canvas>
+      <div id="legend" class="legend"></div><span id="scopeStatus" class="small"></span>
+    </section>
+    <section class="panel oled">
+      <div class="heading"><strong>OLED</strong><div class="tools"><button id="verify" disabled>VERIFY</button><button id="align" disabled>ALIGN</button></div></div>
+      <div class="oledBody"><canvas id="oled" width="128" height="64"></canvas></div>
+      <div class="keys"><button data-key="1" disabled>KEY1</button><button data-key="2" disabled>KEY2</button><button data-key="3" disabled>KEY3</button><button data-key="4" disabled>KEY4</button></div>
+      <button id="oledResult" class="result" aria-live="polite" disabled></button>
+    </section>
+  </main>
+  <nav><button data-panel="editor">EDITOR</button><button data-panel="pad" class="accent">PAD</button><button data-panel="system">SYSTEM</button></nav>
+
+  <dialog id="editor" class="editor">
+    <div class="heading"><strong>EDITOR</strong><div class="tools"><select id="group" aria-label="Parameter group"></select><button id="apply" disabled>APPLY</button><button id="save" disabled>SAVE</button><button data-close aria-label="Close Editor">CLOSE</button></div></div>
+    <output id="editorStatus" role="status"></output>
+    <div id="parameters" class="parameters"></div>
+  </dialog>
+  <dialog id="pad" class="pad">
+    <div class="heading"><strong>PAD</strong><span id="padStatus" role="status"></span><button data-close aria-label="Close PAD">CLOSE</button></div>
+    <div class="sticks">
+      <div><div id="leftPad" class="stick throttle" aria-label="Throttle"><span id="leftKnob" class="knob"></span></div><p>THROTTLE <output id="throttle">0%</output></p></div>
+      <div class="padTools"><button id="horn" disabled>HORN</button><button id="cutOutput" class="danger" disabled>CUT OUTPUT</button></div>
+      <div><div id="rightPad" class="stick steering" aria-label="Steering"><span id="rightKnob" class="knob"></span></div><p>STEERING <output id="turn">0%</output></p></div>
+    </div>
+  </dialog>
+  <dialog id="system" class="system">
+    <div class="heading"><strong>SYSTEM // LINK</strong><div class="tools"><button id="sync" disabled>SYNC</button><button data-close aria-label="Close System">CLOSE</button></div></div>
+    <div class="tools"><button id="start" disabled>START</button><button id="stop" class="danger" disabled>STOP</button><button id="calibrate" disabled>CALIBRATE</button></div>
+    <output id="systemResult" role="status"></output>
+    <dl class="systemStatus">
+      <dt>LINK</dt><dd id="systemLink">DISCONNECTED</dd>
+      <dt>TX KEY FRAMES</dt><dd id="txKeys">0</dd>
+      <dt>ESTIMATOR</dt><dd id="estimator">—</dd>
+      <dt>BALANCE</dt><dd id="balance">—</dd>
+      <dt>ANCHOR</dt><dd id="anchor">—</dd>
+      <dt>STEERING</dt><dd id="steering">—</dd>
+      <dt>MODE</dt><dd id="mode">—</dd>
+      <dt>PATH</dt><dd id="path">—</dd>
+      <dt>STORAGE</dt><dd id="storage">—</dd>
+    </dl>
+    <p id="error" class="small">ERRORS: —</p>
+  </dialog>
+  <dialog id="detail" class="system"><div class="heading"><strong>OLED CHECK</strong><button data-close>CLOSE</button></div><p id="detailText"></p></dialog>
+  <script defer src="js/protocol.js"></script><script defer src="js/oled-font.js"></script><script defer src="js/oled-menu.js"></script>
+  <script defer src="js/oled.js"></script><script defer src="js/scope.js"></script><script defer src="js/gamepad.js"></script>
+  <script defer src="parameters.js"></script><script defer src="mobile.js"></script>
+</body>
+</html>

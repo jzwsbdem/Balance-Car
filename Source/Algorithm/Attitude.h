@@ -33,6 +33,7 @@ typedef struct
 
     float roll;
     float pitch;
+    float sourcePitch;
     float yaw;
     float rollRate;
     float pitchRate;

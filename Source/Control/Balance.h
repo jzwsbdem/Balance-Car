@@ -56,9 +56,12 @@ typedef struct
 BalanceFilterConfig;
 
 #define BALANCE_MAX_START_BOOST 5.0f
+#define BALANCE_MAX_SPEED_FF 120.0f
 
 float BalanceGetStartBoost();
 uint8_t BalanceSetStartBoost(float boost);
+float BalanceGetSpeedFeedForward();
+uint8_t BalanceSetSpeedFeedForward(float gain);
 BalanceFilterConfig BalanceGetFilterConfig();
 uint8_t BalanceSetFilterConfig(const BalanceFilterConfig* config);
 uint8_t BalanceInit();
