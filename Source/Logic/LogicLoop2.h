@@ -56,6 +56,8 @@ typedef struct
     float laps;
     float turnLead;
     float goalDecel;
+    float accel;
+    float cornerDecel;
 }
 LogicLoop2Route;
 

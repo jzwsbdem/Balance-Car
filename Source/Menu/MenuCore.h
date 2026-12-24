@@ -59,6 +59,11 @@ typedef enum
     pageLoop1Parking,
     pageLoop2Parking,
     pageSpeedFeedForward,
+    pageLoop2Ramp,
+    pagePIDSettings,
+    pageSteeringSettings,
+    pageYawRateFeedForward,
+    pageLoop1Track,
     pageCount
 }
 MenuPage;

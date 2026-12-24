@@ -59,6 +59,7 @@
 #define CONSOLE_SYNC_TURN_LEAD 0x08U
 #define CONSOLE_SYNC_GOAL_DECEL 0x10U
 #define CONSOLE_SYNC_SPEED_FF 0x20U
+#define CONSOLE_SYNC_LOOP2_MOTION 0x40U
 #define CONSOLE_FRAME_PID_SET_V2 0x14U
 #define CONSOLE_FRAME_CMD 0x13U
 #define CONSOLE_FRAME_REMOTE 0x15U
@@ -758,6 +759,8 @@ static void ConsoleSendPID()
         if (groupId == parameterLoop1GoalDecel && !(syncFeatures & CONSOLE_SYNC_GOAL_DECEL))
             break;
         if (groupId == parameterSpeedFeedForward && !(syncFeatures & CONSOLE_SYNC_SPEED_FF))
+            break;
+        if (groupId == parameterYawRateFeedForward && !(syncFeatures & CONSOLE_SYNC_LOOP2_MOTION))
             break;
         const ParameterGroup* group = EditorConfigGet((ParameterGroupId)groupId);
         if (!group)

@@ -17,17 +17,27 @@
 #define PING_RETRY_DELAY_MS 5U
 #define NORMALIZE_MIN_VERSION 0x36U
 #define CHANNEL_MASK 0xFFU
-#define GREYSCALE_PERIOD_MS 20U
-#define GREYSCALE_STAGE_MS 5U
+#define GREYSCALE_PERIOD_MS 10U
+#define GREYSCALE_DIGITAL_THRESHOLD 120U
 #define GREYSCALE_MAX_FAILS 3U
 
 static const Greyscale* activeSensor;
 static GreyscaleData cachedData;
 static uint8_t failCount;
-static uint8_t isAnalogPending;
 static uint8_t isErrorPending;
-static uint32_t sampleStartTick;
 static GreyscaleData pendingSample;
+
+static uint8_t GreyscaleBuildDigital(const uint8_t values[GREYSCALE_CHANNEL_COUNT])
+{
+    uint8_t digital = 0xFFU;
+
+    for (uint8_t i = 0; i < GREYSCALE_CHANNEL_COUNT; i++)
+    {
+        if (values[i] < GREYSCALE_DIGITAL_THRESHOLD)
+            digital &= (uint8_t)~(1U << i);
+    }
+    return digital;
+}
 
 static uint8_t GreyscaleValid(const Greyscale* sensor)
 {
@@ -43,7 +53,6 @@ uint8_t GreyscaleInit(Greyscale* sensor)
     activeSensor = NULL;
     cachedData = (GreyscaleData){0};
     failCount = 0;
-    isAnalogPending = 0;
     isErrorPending = 0;
 
     if (!sensor)
@@ -102,8 +111,7 @@ uint8_t GreyscaleInit(Greyscale* sensor)
 
     sensor->isInitialized = 1;
     activeSensor = sensor;
-    sampleStartTick = TimerGetTick() - GREYSCALE_PERIOD_MS;
-    if (!TaskRegister(GREYSCALE_STAGE_MS, GreyscaleTask))
+    if (!TaskRegister(GREYSCALE_PERIOD_MS, GreyscaleTask))
     {
         activeSensor = NULL;
         sensor->isInitialized = 0;
@@ -129,30 +137,16 @@ void GreyscaleTask()
         return;
     }
 
-    if (isAnalogPending)
+    if (GreyscaleReadData(activeSensor, &pendingSample) &&
+        (activeSensor->isNormalized ? (pendingSample.digital = GreyscaleBuildDigital(pendingSample.values), 1U)
+                                    : GreyscaleReadDigital(activeSensor, &pendingSample.digital)))
     {
-        isAnalogPending = 0;
-        if (now - sampleStartTick < GREYSCALE_PERIOD_MS &&
-            GreyscaleReadDigital(activeSensor, &pendingSample.digital))
-        {
-            pendingSample.error = 0;
-            pendingSample.frame = cachedData.frame + 1U;
-            cachedData = pendingSample;
-            failCount = 0;
-            return;
-        }
-    }
-    else
-    {
-        if (now - sampleStartTick < GREYSCALE_PERIOD_MS)
-            return;
-        sampleStartTick = now;
-        if (GreyscaleReadData(activeSensor, &pendingSample))
-        {
-            pendingSample.tick = sampleStartTick;
-            isAnalogPending = 1;
-            return;
-        }
+        pendingSample.tick = now;
+        pendingSample.error = 0;
+        pendingSample.frame = cachedData.frame + 1U;
+        cachedData = pendingSample;
+        failCount = 0;
+        return;
     }
 
     if (failCount < GREYSCALE_MAX_FAILS)

@@ -8,6 +8,7 @@ import android.bluetooth.*;
 import android.bluetooth.le.*;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -17,6 +18,10 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import org.json.JSONObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -40,6 +45,7 @@ public final class MainActivity extends Activity {
     private volatile boolean ready;
     private volatile boolean foreground;
     private boolean writing;
+    private String pendingExportText;
     private final Runnable writeTimeout = () -> Disconnect("BLE write timed out");
     private final Runnable scanTimeout = this::FinishScan;
 
@@ -72,6 +78,39 @@ public final class MainActivity extends Activity {
             if (frame.length < 5 || frame.length > 20 || (IsMotion(frame) && !foreground)) return false;
             handler.post(() -> QueueWrite(frame));
             return true;
+        }
+        @JavascriptInterface public void exportText(String fileName, String content) {
+            handler.post(() -> StartExport(fileName, content));
+        }
+        @JavascriptInterface public void importText() {
+            handler.post(MainActivity.this::StartImport);
+        }
+    }
+
+    private void StartExport(String fileName, String content) {
+        if (content == null) return;
+        pendingExportText = content;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, (fileName == null || fileName.isEmpty()) ? "balance-car-params.txt" : fileName);
+        try {
+            startActivityForResult(intent, 3);
+        } catch (Exception error) {
+            pendingExportText = null;
+            Script("exportResult(false," + JSONObject.quote("File picker unavailable") + ")");
+        }
+    }
+
+    private void StartImport() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"text/plain", "text/*"});
+        try {
+            startActivityForResult(intent, 4);
+        } catch (Exception error) {
+            Script("importResult(false," + JSONObject.quote("File picker unavailable") + ")");
         }
     }
 
@@ -147,7 +186,49 @@ public final class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, Intent intent) {
         super.onActivityResult(request, result, intent);
-        if (request == 2 && result == RESULT_OK) RequestScan();
+        if (request == 2 && result == RESULT_OK) {
+            RequestScan();
+            return;
+        }
+        if (request == 3) {
+            String content = pendingExportText;
+            pendingExportText = null;
+            Uri uri = (result == RESULT_OK && intent != null) ? intent.getData() : null;
+            if (uri == null || content == null) {
+                Script("exportResult(false," + JSONObject.quote("Export cancelled") + ")");
+                return;
+            }
+            try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                if (out == null) throw new IllegalStateException("Cannot open output stream");
+                out.write(content.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                Script("exportResult(true," + JSONObject.quote("Exported parameters to TXT") + ")");
+            } catch (Exception error) {
+                Script("exportResult(false," + JSONObject.quote("Export failed · " + error.getMessage()) + ")");
+            }
+            return;
+        }
+        if (request == 4) {
+            Uri uri = (result == RESULT_OK && intent != null) ? intent.getData() : null;
+            if (uri == null) {
+                Script("importResult(false," + JSONObject.quote("Import cancelled") + ")");
+                return;
+            }
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) throw new IllegalStateException("Cannot open input stream");
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                int n;
+                while ((n = in.read(chunk)) != -1) {
+                    if (buf.size() + n > 262144) throw new IllegalStateException("File too large");
+                    buf.write(chunk, 0, n);
+                }
+                String text = new String(buf.toByteArray(), StandardCharsets.UTF_8);
+                Script("importText(" + JSONObject.quote(text) + ")");
+            } catch (Exception error) {
+                Script("importResult(false," + JSONObject.quote("Import read failed · " + error.getMessage()) + ")");
+            }
+        }
     }
 
     private final ScanCallback scan = new ScanCallback() {

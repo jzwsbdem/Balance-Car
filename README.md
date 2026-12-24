@@ -20,7 +20,7 @@ The onboard OLED, [PC Console](Console/README.md) and [Android Console](Console/
 
 The firmware is organized into **Board, Device, System, Control, Menu, Algorithm, Logic, Page, and Util** layers. Shared mode control is managed by `Car`, fault reporting by `Reporter`, and output protection by TIM6 and the independent watchdog.
 
-**Vehicle testing** — All five modes have completed physical runs on the project vehicle. The Mode III run used 0.31 m/s on both diagonals and arcs with Turn Lead set to 0 m. These are test settings, not firmware defaults. Starting pose and wheel calibration affect repeatability.
+**Vehicle testing** — All five modes have completed physical runs on the project vehicle. Mode III completed four-lap runs at 0.75 m/s on both diagonals and arcs (with Yaw Rate Feed Forward = 6.000 and Turn Lead = 0 m). These are test settings, not firmware defaults. Starting pose and wheel calibration affect repeatability.
 
 [Competition task sheet (PDF)](Console/Miscellaneous/2024%20年全国大学生电子设计竞赛H题_自动行驶小车.pdf)
 
@@ -590,7 +590,7 @@ Default wheel diameters are 0.048 m and track is 0.150 m. Configurable geometry 
 
 Files: `Source/Control/Steering.h` / `Source/Control/Steering.c`
 
-Supports Off, Yaw Hold, and Yaw Rate modes. Yaw hold wraps heading error and converts it into a target rate. Heading hold and autonomous turns limit the target to 3 rad/s. Remote mode uses the configured Max Turn value. The rate controller uses shared Kp, Ki, and Kd gains and limits differential duty to 12%. Its derivative uses filtered measured yaw acceleration, and each instance owns its controller history and targets. Default yaw Kp is 2.5, and default yaw rate gains are 4.0, 0.0, and 0.0.
+Supports Off, Yaw Hold, and Yaw Rate modes. Yaw hold wraps heading error and converts it into a target rate. Heading hold and autonomous turns limit the target to 5 rad/s. Remote mode uses the configured Max Turn value. The rate controller uses shared Kp, Ki, Kd, and Yaw Rate Feed Forward gains and limits differential duty to 30% (integral capped at 12%). Its derivative uses filtered measured yaw acceleration, and each instance owns its controller history and targets. Default yaw Kp is 2.5, and default yaw rate gains are 4.0, 0.0, 0.0, and 0.0.
 
 | Interface | Description |
 | --- | --- |
@@ -854,7 +854,7 @@ Implements the five task state machines using shared Control modules. Each mode 
 
 File: `Source/Logic/TrackCalculator.h`
 
-Defines the 1.00 m straights, 0.40 m semicircle radius and 0.80 m course width. `TrackDiagonalCalculate()` derives a tangent segment and two curved transitions for Mode III. `TrackDiagonalY()` returns the lateral reference at a given longitudinal position.
+Defines the 1.00 m straights, 0.40 m semicircle radius and 0.80 m course width. `TrackDiagonalCalculate()` builds a C2 quintic diagonal trajectory with 2.5 cm inward bias for Mode III. `TrackDiagonalProject()` projects the current vehicle pose onto the curve and returns position, tangent heading, and lookahead curvature.
 
 ### 7.2 Motion (Shared Mode Helpers)
 
@@ -918,15 +918,16 @@ The task has a 30 s limit. It slows near the final approach and confirms settlin
 
 Files: `Source/Logic/LogicLoop2.h` / `Source/Logic/LogicLoop2.c`
 
-Mode III runs every 10 ms through A → C → B → D → A. It starts with the measured heading as the navigation reference. Wheel travel and relative yaw update the estimated pose. AC and BD follow the diagonal with a 0.10 m lookahead and up to 0.020 m of inward bias near entry. CB and DA use arc-rate feedforward and greyscale feedback. Confirmed transitions correct estimated position. A brief recovery routine can search for a previously detected line.
+Mode III runs every 5 ms (200 Hz) through A → C → B → D → A. It starts with the measured heading as the navigation reference. Wheel travel and relative yaw update the estimated pose. AC and BD follow the C2 quintic diagonal using Stanley lateral tracking, analytical curvature feedforward, and a corner-braking speed envelope into C/D. CB and DA use actual-speed arc curvature feedforward and 100 Hz greyscale feedback. Confirmed arc transitions compensate for the 7 cm forward sensor offset and fuse pose and yaw; a deterministic inward sweep recovers missed entries.
 
 The time budget is 35 seconds times the selected lap count (1–4, default 4). The final DA segment approaches the stop at A. The controller checks settling and goal error before reporting completion.
 
 | Route setting | Firmware default | Effect |
 | --- | --- | --- |
-| Straight / arc speed | 0.28 / 0.20 m/s | Speed targets for diagonals and semicircles. |
-| Turn Lead | 0.15 m | Blends steering toward the next segment near diagonal ends and nonfinal arc exits. Zero disables this extra blend while keeping the basic lookahead. |
-| Goal Decel | 0.35 m/s² | Deceleration used for parking. Modes II and III store separate values. |
+| Straight / arc speed | 0.28 / 0.20 m/s | Speed targets for diagonals and semicircles (up to 1.20 m/s). |
+| Accel / Corner Decel | 0.80 / 1.20 m/s² | Running acceleration ramp and pre-corner braking deceleration. |
+| Goal Decel | 0.35 m/s² | Deceleration used for final parking. Modes II and III store separate values. |
+| Turn Lead | 0.15 m | Lookahead curvature/exit blend distance. Zero disables the extra blend. |
 
 | Interface | Description |
 | --- | --- |
@@ -1190,7 +1191,7 @@ Outgoing content includes OLED pages, motion/goal data, hardware flags, greyscal
 
 Files: `Source/Util/EditorConfig.h` / `Source/Util/EditorConfig.c`
 
-Defines 49 persisted values. The OLED and both consoles group related parameters for display. The wire protocol addresses each value by group and index. Yaw Rate Kp uses group 6, while Ki and Kd use group 20. Turn Lead uses group 21, the two Goal Decel values use groups 22 and 23, and Speed Feed Forward uses group 24.
+Defines 52 persisted values. The OLED and both consoles group related parameters under Global, Vehicle, Filters, PID, and Modes. The wire protocol addresses each value by group and index. Yaw Rate Kp uses group 6, Ki and Kd use group 20, Turn Lead uses group 21, the two Goal Decel values use groups 22 and 23, Speed Feed Forward uses group 24, Yaw Rate Feed Forward uses group 25, and Mode III Accel / Corner Decel use group 26.
 
 Adapters convert user-facing units such as millimeters, milliseconds, degrees, percentages, and scaled Kalman noise values into each module's native units. Cross-field checks remain in the owning configuration setters. This catalog is the central application parameter definition; it does not contain every read-only status value shown on the OLED.
 
@@ -1202,7 +1203,7 @@ Adapters convert user-facing units such as millimeters, milliseconds, degrees, p
 
 Files: `Source/Util/Persister.h` / `Source/Util/Persister.c`
 
-The current parameter payload is **V11** (49 values). V8 added yaw-rate Ki and Kd, V9 added Mode III Turn Lead, V10 added Goal Decel for Modes II and III, and V11 added Speed Feed Forward. The loader migrates supported older payloads and validates ranges and coupled filter settings before use.
+The current parameter payload is **V12** (52 values). V8 added yaw-rate Ki and Kd, V9 added Mode III Turn Lead, V10 added Goal Decel for Modes II and III, V11 added Speed Feed Forward, and V12 added Yaw Rate Feed Forward plus Mode III Accel and Corner Decel. The loader migrates supported older payloads losslessly and validates ranges and coupled filter settings before use.
 
 Geometry and filter configurations are applied as grouped settings; remaining values use Editor. Migrated parameters remain unsaved until explicitly saved. Save/load require an idle vehicle. Empty storage keeps RAM defaults; unusable nonempty storage reports INV_STORE_DATA. Flash handles A/B selection, CRC, and commit mechanics; this module handles parameter meaning/version migration.
 
@@ -1327,7 +1328,7 @@ After connection, wait for fresh device status and parameter values. Wait for **
 | **Waveform** | Plot pitch, filter estimates, speed, accumulated position, motor duty, yaw, angular rates, and normalized line position. Select a group, toggle channels through the legend, freeze plotting, or clear the plot. |
 | **Filter comparison** | Compare raw pitch, adaptive complementary pitch, Kalman pitch, and Mahony pitch. Use Pitch Source in the Global editor group to select pitch feedback. |
 | **REC / CSV** | Record received telemetry in browser memory and export it as CSV for later analysis. Recording stops at the current 90,000-sample limit. Export data before closing or reloading the page. |
-| **Editor** | View and edit shared position, speed, pitch/midpoint, steering, line-following, route, replay, remote, vehicle, and filter parameters. Group filtering narrows the visible entries. |
+| **Editor** | View and edit all 52 parameters organized into Global, Vehicle, Filters, PID, and Modes. Includes one-click **EXPORT** / **IMPORT** (`NAME: 0.000` TXT format, shared between PC and Android consoles) and group filtering. |
 | **Auto PID Analysis** | View multiple parameter groups side by side and log Editor/analyst requests with device-confirmed values. Enable the local analyst bridge to share telemetry, apply individual or batched parameter writes, and run fixed-throttle Mode V tests. See [Console analysis guide](Console/README.md). |
 | **System diagnostics** | Inspect selected mode, task progress, path/storage state, link freshness, and Reporter error information with available snapshots. |
 | **Initialization status** | Inspect the hardware initialization flags supplied by Board. These flags are not continuous hardware health checks. |
@@ -1570,7 +1571,7 @@ Suggested actions are troubleshooting guidance. The reporting module owns the ac
 ## Parameter Reference
 
 <details>
-<summary><strong>Vehicle tuning parameters</strong> · V11 · 17 groups · 49 values</summary>
+<summary><strong>Vehicle tuning parameters</strong> · V12 · 17 groups · 52 values</summary>
 
 These settings come from the project vehicle’s [PID.txt](PID.txt). They can differ from the firmware defaults. **Step** is the increment used by the Console editor. A dash indicates that the editor lists no unit. For Kalman noise settings, multiply the displayed value by the scale in the unit column.
 
@@ -1579,134 +1580,137 @@ These settings come from the project vehicle’s [PID.txt](PID.txt). They can di
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
 | 01 | Mid | -2.000 | deg | 0.1 | Mechanical pitch offset |
-| 02 | BMax Speed | 0.400 | m/s | 0.01 | Maximum return speed during position hold |
+| 02 | Hold Speed Limit | 0.400 | m/s | 0.01 | Maximum return speed during position hold |
 | 03 | Start Boost | 4.800 | % | 0.1 | Motor startup duty compensation |
 | 04 | Pitch Source | 1.000 | - | 1 | Pitch feedback source (0 = complementary, 1 = Kalman, 2 = Mahony) |
-| 05 | Speed Feed Forward | -80.000 | %/(m/s) | 2 | Motor duty added per unit of target speed |
 
-### 02 · Pitch PID
-
-| # | Parameter | Value | Unit | Step | Description |
-| ---: | --- | ---: | --- | ---: | --- |
-| 06 | Kp | -250.000 | - | 1 | Pitch error gain |
-| 07 | Kd | -14.000 | - | 0.1 | Pitch rate feedback gain |
-
-### 03 · Speed PID
+### 02 · Vehicle
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 08 | Kp | -0.850 | - | 0.1 | Speed error gain |
-| 09 | Ki | -0.550 | - | 0.001 | Integral gain for speed error |
+| 05 | Left Diameter | 47.000 | mm | 0.1 | Left wheel diameter |
+| 06 | Right Diameter | 47.000 | mm | 0.1 | Right wheel diameter |
+| 07 | ~~Wheel Track~~ | 139.000 | mm | 0.1 | Distance between the centers of the two wheels |
+| 08 | Left Counts | 1061.268 | counts/rev | 1 | Encoder counts per left wheel revolution |
+| 09 | Right Counts | 1061.268 | counts/rev | 1 | Encoder counts per right wheel revolution |
 
-### 04 · Position PID
-
-| # | Parameter | Value | Unit | Step | Description |
-| ---: | --- | ---: | --- | ---: | --- |
-| 10 | Kp | 0.200 | - | 0.1 | Position error gain |
-
-### 05 · Mode II — Single Loop
+### 03 · Filters / Complementary
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 11 | Straight | 0.280 | m/s | 0.01 | Target speed on straights |
-| 12 | Arc | 0.280 | m/s | 0.01 | Target speed on semicircles |
-| 13 | Brake dist | 0.100 | m | 0.01 | Braking distance before the finish |
-| 14 | Goal Decel | 0.350 | m/s² | 0.01 | Deceleration during the final approach |
+| 10 | Tau | 500.000 | ms | 10 | Complementary filter time constant |
 
-### 06 · Mode III — Figure Eight
+### 04 · Filters / LowPass
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 15 | Straight | 0.310 | m/s | 0.01 | Target speed on diagonals |
-| 16 | Arc | 0.310 | m/s | 0.01 | Target speed on semicircles |
-| 17 | Brake dist | 0.500 | m | 0.01 | Braking distance before the finish |
-| 18 | Goal Decel | 0.350 | m/s² | 0.01 | Deceleration during the final approach |
-| 19 | Laps | 4.000 | - | 1 | Number of laps |
-| 20 | Turn Lead | 0.000 | m | 0.01 | Distance over which steering blends into the next segment. Zero disables the extra blend. |
+| 11 | Speed Tau | 35.000 | ms | 1 | Speed filter time constant |
+| 12 | Pitch D Tau | 5.000 | ms | 1 | Pitch derivative filter time constant |
 
-### 07 · Yaw PID
+### 05 · Filters / Kalman
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 21 | Kp | 3.000 | - | 0.05 | Heading error gain |
+| 13 | Q Angle | 1.000 | x1e-5 | 0.1 | Angle process noise |
+| 14 | Q Bias | 1.000 | x1e-7 | 0.1 | Gyroscope bias process noise |
+| 15 | R Angle | 1.000 | x1e-3 | 0.1 | Angle measurement noise |
 
-### 08 · Yaw Rate PID
-
-| # | Parameter | Value | Unit | Step | Description |
-| ---: | --- | ---: | --- | ---: | --- |
-| 22 | Kp | 7.500 | - | 0.05 | Yaw rate error gain |
-| 23 | Ki | 3.000 | - | 0.05 | Integral gain for yaw rate error |
-| 24 | Kd | 0.050 | - | 0.01 | Derivative gain for yaw rate control |
-
-### 09 · Line Following PID
+### 06 · Filters / Mahony
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 25 | Kp | 2.200 | - | 0.05 | Lateral line error gain |
-| 26 | Kd | 0.150 | - | 0.01 | Gain for the rate of change of line position |
+| 16 | Kp | 2.000 | 1/s | 0.1 | Proportional attitude correction gain |
+| 17 | Ki | 0.050 | 1/s² | 0.01 | Integral attitude correction gain |
 
-### 10 · Mode IV — Path Replay
-
-| # | Parameter | Value | Unit | Step | Description |
-| ---: | --- | ---: | --- | ---: | --- |
-| 27 | Speed | 0.240 | m/s | 0.01 | Target replay speed |
-| 28 | Lookahead | 0.180 | m | 0.01 | Distance ahead along the recorded path |
-| 29 | Brake dist | 0.250 | m | 0.01 | Braking distance before the destination |
-
-### 11 · Mode V — Remote Control
+### 07 · Filters / Reference
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 30 | RMax Speed | 0.220 | m/s | 0.01 | Maximum commanded speed |
-| 31 | Max turn | 3.000 | rad/s | 0.1 | Maximum commanded yaw rate |
-| 32 | Timeout | 0.500 | s | 0.1 | Time without fresh input before the controller requests a stop |
-| 33 | Accel | 0.150 | m/s² | 0.05 | Acceleration limit |
-| 34 | Decel | 0.150 | m/s² | 0.05 | Deceleration limit |
+| 18 | Full Error | 2.000 | % | 0.1 | Maximum acceleration magnitude error for full accelerometer weight |
+| 19 | Max Error | 10.000 | % | 0.1 | Acceleration magnitude error at which accelerometer weight reaches zero |
 
-### 12 · Vehicle Geometry and Encoders
+### 08 · PID / Pitch
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 35 | Left Diameter | 47.000 | mm | 0.1 | Left wheel diameter |
-| 36 | Right Diameter | 47.000 | mm | 0.1 | Right wheel diameter |
-| 37 | Wheel Track | 139.000 | mm | 0.1 | Distance between the centers of the two wheels |
-| 38 | Left Counts | 1061.268 | counts/rev | 1 | Encoder counts per left wheel revolution |
-| 39 | Right Counts | 1061.268 | counts/rev | 1 | Encoder counts per right wheel revolution |
+| 20 | Kp | -250.000 | - | 1 | Pitch error gain |
+| 21 | Kd | -14.000 | - | 0.1 | Pitch rate feedback gain |
 
-### 13 · Complementary Filter
+### 09 · PID / Speed
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 40 | Tau | 500.000 | ms | 10 | Complementary filter time constant |
+| 22 | Kp | -0.850 | - | 0.1 | Speed error gain |
+| 23 | Ki | -0.550 | - | 0.001 | Integral gain for speed error |
+| 24 | Speed Feed Forward | -80.000 | %/(m/s) | 2 | Motor duty added per unit of target speed |
 
-### 14 · Low-Pass Filters
-
-| # | Parameter | Value | Unit | Step | Description |
-| ---: | --- | ---: | --- | ---: | --- |
-| 41 | Speed Tau | 35.000 | ms | 1 | Speed filter time constant |
-| 42 | Pitch D Tau | 5.000 | ms | 1 | Pitch derivative filter time constant |
-
-### 15 · Kalman Filter
+### 10 · PID / Position
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 43 | Q Angle | 1.000 | x1e-5 | 0.1 | Angle process noise |
-| 44 | Q Bias | 1.000 | x1e-7 | 0.1 | Gyroscope bias process noise |
-| 45 | R Angle | 1.000 | x1e-3 | 0.1 | Angle measurement noise |
+| 25 | Kp | 0.200 | - | 0.1 | Position error gain |
 
-### 16 · Mahony Filter
+### 11 · PID / Yaw
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 46 | Kp | 2.000 | 1/s | 0.1 | Proportional attitude correction gain |
-| 47 | Ki | 0.050 | 1/s² | 0.01 | Integral attitude correction gain |
+| 26 | Kp | 3.000 | - | 0.05 | Heading error gain |
 
-### 17 · Accelerometer Reference
+### 12 · PID / Yaw Rate
 
 | # | Parameter | Value | Unit | Step | Description |
 | ---: | --- | ---: | --- | ---: | --- |
-| 48 | Full Error | 2.000 | % | 0.1 | Maximum acceleration magnitude error for full accelerometer weight |
-| 49 | Max Error | 10.000 | % | 0.1 | Acceleration magnitude error at which accelerometer weight reaches zero |
+| 27 | Kp | 7.500 | - | 0.05 | Yaw rate error gain |
+| 28 | Ki | 3.000 | - | 0.05 | Integral gain for yaw rate error |
+| 29 | Kd | 0.050 | - | 0.01 | Derivative gain for yaw rate control |
+| 30 | Yaw Rate Feed Forward | 6.000 | %/(rad/s) | 0.1 | Differential duty added per unit of target yaw rate |
+
+### 13 · PID / Line Follow
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 31 | Kp | 2.200 | - | 0.05 | Lateral line error gain |
+| 32 | Kd | 0.150 | - | 0.01 | Gain for the rate of change of line position |
+
+### 14 · Modes / Single Loop (Loop1)
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 33 | Straight | 0.280 | m/s | 0.01 | Target speed on straights |
+| 34 | Arc | 0.280 | m/s | 0.01 | Target speed on semicircles |
+| 35 | Goal Decel | 0.350 | m/s² | 0.01 | Deceleration during the final approach |
+| 36 | Brake dist | 0.100 | m | 0.01 | Braking distance before the finish |
+
+### 15 · Modes / Figure Eight (Loop2)
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 37 | Straight | 0.750 | m/s | 0.01 | Target speed on diagonals |
+| 38 | Arc | 0.750 | m/s | 0.01 | Target speed on semicircles |
+| 39 | Accel | 0.800 | m/s² | 0.05 | Running acceleration ramp limit |
+| 40 | Corner Decel | 1.200 | m/s² | 0.05 | Braking deceleration envelope before entering arcs |
+| 41 | Goal Decel | 0.350 | m/s² | 0.01 | Deceleration during the final approach |
+| 42 | ~~Turn Lead~~ | 0.000 | m | 0.01 | Distance over which steering blends into the next segment. Zero disables the extra blend. |
+| 43 | Brake dist | 1.500 | m | 0.01 | Braking distance before the finish |
+| 44 | Laps | 4.000 | - | 1 | Number of laps |
+
+### 16 · Modes / Replay
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 45 | Speed | 0.240 | m/s | 0.01 | Target replay speed |
+| 46 | Lookahead | 0.180 | m | 0.01 | Distance ahead along the recorded path |
+| 47 | Brake dist | 0.250 | m | 0.01 | Braking distance before the destination |
+
+### 17 · Modes / Remote
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 48 | Max Speed | 0.220 | m/s | 0.01 | Maximum commanded speed |
+| 49 | Max Turn | 3.000 | rad/s | 0.1 | Maximum commanded yaw rate |
+| 50 | Accel | 0.150 | m/s² | 0.05 | Acceleration limit |
+| 51 | Decel | 0.150 | m/s² | 0.05 | Deceleration limit |
+| 52 | Timeout | 0.500 | s | 0.1 | Time without fresh input before the controller requests a stop |
 
 </details>
 

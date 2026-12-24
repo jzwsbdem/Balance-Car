@@ -58,5 +58,7 @@ uint8_t SteeringGetSharedRateKp(float* value);
 uint8_t SteeringSetSharedRateKp(float value);
 PIDGains SteeringGetSharedRateGains();
 uint8_t SteeringSetSharedRateGains(PIDGains gains);
+float SteeringGetSharedRateFeedForward();
+uint8_t SteeringSetSharedRateFeedForward(float value);
 uint8_t SteeringUpdate(Steering* steering, const SteeringInput* input, float dt);
 float SteeringWrapAngle(float angle);

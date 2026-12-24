@@ -44,10 +44,8 @@ static const MenuItem items[] =
 static const MenuItem settingsItems[] =
 {
     { "Global", pageGlobalSettings, NULL },
-    { "Balance", pageBalanceSettings, NULL },
-    { "Anchor", pageHoldSettings, NULL },
-    { "Motion", pageReplayMotion, NULL },
-    { "Path", pageReplayStorage, NULL }
+    { "PID", pagePIDSettings, NULL },
+    { "Replay", pageReplayMotion, NULL }
 };
 
 static const MenuItem storageItems[] =

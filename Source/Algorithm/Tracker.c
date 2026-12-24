@@ -5,6 +5,7 @@
 #define TRACKER_DEFAULT_MIN_CONTRAST 25U
 #define TRACKER_DEFAULT_LOST_FRAMES 3U
 #define TRACKER_DIGITAL_CONFIDENCE 0.6f
+#define TRACKER_RATE_TAU 0.02f
 
 static const float channelPositions[GREYSCALE_CHANNEL_COUNT] =
 {
@@ -50,7 +51,7 @@ void TrackerReset(Tracker* track)
         return;
 
     track->data = (TrackerData){0};
-    FMedianInit(&track->positionFilter, 0.0f);
+    FLowPassInit(&track->rateFilter, TRACKER_RATE_TAU, 0.0f);
     track->data.isLost = 1;
     track->lostCount = track->config.lostFrames;
 }
@@ -66,11 +67,9 @@ uint8_t TrackerUpdate(Tracker* track, const GreyscaleData* input)
     float position = 0.0f;
     float confidence = 0.0f;
     uint8_t isDetected = 0;
-    uint8_t wasDetected;
 
     if (!track || !track->isInitialized)
         return 0;
-    wasDetected = track->data.isLineDetected;
 
     if (!input || !input->isValid)
     {
@@ -139,12 +138,8 @@ uint8_t TrackerUpdate(Tracker* track, const GreyscaleData* input)
 
     if (isDetected && isfinite(position) && isfinite(confidence))
     {
-        if (!wasDetected)
-            FMedianReset(&track->positionFilter, position);
-        else
-            FMedianUpdate(&track->positionFilter, position);
         track->lostCount = 0;
-        track->data.position = track->positionFilter.value;
+        track->data.position = position;
         track->data.lastPosition = track->data.position;
         track->data.confidence = confidence;
         track->data.isLost = 0;
@@ -188,10 +183,20 @@ float TrackerUpdateCorrection(Tracker* tracker, const GreyscaleData* grey, uint3
 
     TrackerUpdate(tracker, grey);
     if (!tracker->data.isLineDetected)
+    {
+        FLowPassReset(&tracker->rateFilter, 0.0f);
         return 0.0f;
+    }
 
     if (wasDetected && elapsed)
-        rate = (tracker->data.position - previous) / (elapsed * 0.001f);
+    {
+        float dt = elapsed * 0.001f;
+        float rawRate = (tracker->data.position - previous) / dt;
+        if (FLowPassUpdate(&tracker->rateFilter, rawRate, dt))
+            rate = tracker->rateFilter.value;
+    }
+    else
+        FLowPassReset(&tracker->rateFilter, 0.0f);
     *lastLineTickMs = grey->tick;
     return -correctionGains[trackerCorrectionKp] * tracker->data.position - correctionGains[trackerCorrectionKd] * rate;
 }

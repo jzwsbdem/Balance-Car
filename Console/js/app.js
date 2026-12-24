@@ -15,6 +15,9 @@
   const hardwarePreview = document.getElementById("hardwarePreview");
   const pidApplyBtn = document.getElementById("pidApplyBtn");
   const pidSaveBtn = document.getElementById("pidSaveBtn");
+  const pidExportBtn = document.getElementById("pidExportBtn");
+  const pidImportBtn = document.getElementById("pidImportBtn");
+  const pidImportFile = document.getElementById("pidImportFile");
   const pidSaveStatus = document.getElementById("pidSaveStatus");
   const pidStorageState = document.getElementById("pidStorageState");
   const modeState = document.getElementById("modeState");
@@ -498,6 +501,8 @@
       !pidRows.some((row) => hasParameter(row) && drafts.has(row) && !row.classList.contains("hidden"));
     pidSaveBtn.disabled = !editable || isApplying || isSaving || pidRows.some(row => hasParameter(row) && drafts.has(row));
     pidSaveBtn.title = drafts.size ? "Apply local drafts first" : "Save applied parameters to Flash while stopped";
+    pidExportBtn.disabled = !isPidReady || isApplying || isSaving;
+    pidImportBtn.disabled = !editable || isApplying || isSaving;
     for (const row of pidRows) {
       const disabled = !editable || isSaving || !hasParameter(row);
       row.querySelector(".pid-input").disabled = disabled;
@@ -616,7 +621,7 @@
       updateHardwareUI(mask, mpuDiag, mpuWhoAmI);
       return;
     }
-    if (type === Protocol.FRAME_PID_V2 && [156, 160, 164, 172, 180, 184, 192, 196].includes(len)) {
+    if (type === Protocol.FRAME_PID_V2 && [156, 160, 164, 172, 180, 184, 192, 196, 208].includes(len)) {
       handlePID(payload);
       return;
     }
@@ -855,7 +860,7 @@
       await link.sendFrame(Protocol.FRAME_SYNC, [Protocol.VERSION]);
       await link.sendFrame(Protocol.FRAME_SYNC, [Protocol.VERSION,
         Protocol.SYNC_PITCH_SOURCE | Protocol.SYNC_REMOTE_RAMP | Protocol.SYNC_YAW_RATE_EXTRA |
-        Protocol.SYNC_TURN_LEAD | Protocol.SYNC_GOAL_DECEL | Protocol.SYNC_SPEED_FF]);
+        Protocol.SYNC_TURN_LEAD | Protocol.SYNC_GOAL_DECEL | Protocol.SYNC_SPEED_FF | Protocol.SYNC_LOOP2_MOTION]);
     } catch (err) {
       commandStatus.textContent = "Sync could not be sent";
     }
@@ -1116,6 +1121,193 @@
   }
 
   pidSaveBtn.addEventListener("click", saveParameters);
+
+  function normalizeParamKey(name) {
+    return name.toLowerCase().replace(/\s+/g, " ").trim();
+  }
+
+  function getParameterExportName(row) {
+    const groupText = row.cells[0].textContent.trim();
+    const paramCell = row.cells[1].cloneNode(true);
+    paramCell.querySelectorAll(".param-unit").forEach((el) => el.remove());
+    const paramText = paramCell.textContent.replace(/\s+/g, " ").trim();
+    if (paramText.toLowerCase().startsWith(`${groupText.toLowerCase()} `)) return paramText;
+    return `${groupText} ${paramText}`;
+  }
+
+  function exportAllParameters() {
+    if (!isPidReady) return;
+    const lines = [];
+    for (const row of pidRows) {
+      if (!hasParameter(row)) continue;
+      const value = Number(row.dataset.deviceValue);
+      if (!Number.isFinite(value)) continue;
+      lines.push(`${getParameterExportName(row)}: ${value.toFixed(3)}`);
+    }
+    if (!lines.length) {
+      pidSaveStatus.textContent = "Export failed: no synced parameters";
+      return;
+    }
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const blob = new Blob([`${lines.join("\r\n")}\r\n`], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const linkEl = document.createElement("a");
+    linkEl.href = url;
+    linkEl.download = `balance-car-params-${stamp}.txt`;
+    document.body.appendChild(linkEl);
+    linkEl.click();
+    linkEl.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    pidSaveStatus.textContent = `Exported ${lines.length} parameters to TXT`;
+  }
+
+  async function importAllParameters(file) {
+    if (!file || isApplying || isSaving || !canWrite || !isPidReady) return;
+    let text = "";
+    try {
+      text = await file.text();
+    } catch (err) {
+      pidSaveStatus.textContent = `Import read failed: ${err.message}`;
+      return;
+    }
+
+    const rowByKey = new Map();
+    for (const row of pidRows) {
+      rowByKey.set(normalizeParamKey(getParameterExportName(row)), row);
+    }
+    const legacyAliases = [
+      ["global bmax speed", "global hold speed limit"],
+      ["global speed feed forward", "speed feed forward"],
+      ["remote rmax speed", "remote max speed"],
+      ["route straight", "loop1 straight"],
+      ["route arc", "loop1 arc"],
+      ["route brake dist", "loop1 brake dist"],
+    ];
+    for (const [alias, canonical] of legacyAliases) {
+      if (rowByKey.has(canonical)) rowByKey.set(alias, rowByKey.get(canonical));
+    }
+
+    const parsed = new Map();
+    const unknown = [];
+    const invalidLines = [];
+    const rawLines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i].trim();
+      if (!line || line.startsWith("#") || line.startsWith("//")) continue;
+      const match = line.match(/^([^:=]+?)\s*[:=]\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)$/);
+      if (!match) {
+        invalidLines.push(`L${i + 1}`);
+        continue;
+      }
+      const key = normalizeParamKey(match[1]);
+      const value = Number(match[2]);
+      const row = rowByKey.get(key);
+      if (!row) {
+        unknown.push(match[1].trim());
+        continue;
+      }
+      if (!Number.isFinite(Math.fround(value))) {
+        invalidLines.push(`L${i + 1}`);
+        continue;
+      }
+      parsed.set(row, value);
+    }
+
+    if (!parsed.size) {
+      pidSaveStatus.textContent = `Import failed: no valid parameters found${invalidLines.length ? ` (${invalidLines.length} bad lines)` : ""}`;
+      return;
+    }
+
+    isApplying = true;
+    updateEditor();
+    let updated = 0;
+    let unchanged = 0;
+    let vehicleChanged = false;
+    let pending = [];
+    const failures = [];
+
+    for (const [row, value] of parsed) {
+      if (!hasParameter(row)) {
+        failures.push(`${getParameterExportName(row)} unavailable`);
+        continue;
+      }
+      const current = Number(row.dataset.deviceValue);
+      if (Number.isFinite(current) && Math.fround(current) === Math.fround(value)) {
+        drafts.delete(row);
+        row.classList.remove("has-draft", "apply-error");
+        showEffective(row, current);
+        unchanged++;
+      } else {
+        pending.push([row, value]);
+      }
+    }
+
+    for (let pass = 0; pass < 2 && pending.length; pass++) {
+      const retry = [];
+      for (const [row, value] of pending) {
+        const label = getParameterExportName(row);
+        if (!canWrite) {
+          failures.push("Device unavailable");
+          retry.length = 0;
+          break;
+        }
+        pidSaveStatus.textContent = `Importing ${updated + unchanged}/${parsed.size} · ${label}…`;
+        try {
+          const previous = Number(row.dataset.deviceValue);
+          const result = await sendPID(row, value);
+          if (result.code !== 0) {
+            if (pass === 0) {
+              retry.push([row, value]);
+            } else {
+              const reason = RESULT_ERRORS[result.code] || "Rejected";
+              row.classList.add("apply-error");
+              row.title = reason;
+              showEffective(row, result.effective);
+              failures.push(`${label} ${reason}`);
+            }
+            continue;
+          }
+          drafts.delete(row);
+          row.classList.remove("has-draft", "apply-error");
+          row.title = "Imported";
+          if (Number(row.dataset.loop) === 11 && previous !== result.effective)
+            vehicleChanged = true;
+          showEffective(row, result.effective);
+          updated++;
+        } catch (err) {
+          row.classList.add("apply-error");
+          row.title = err.message;
+          failures.push(`${label} ${err.message}`);
+          retry.length = 0;
+          break;
+        }
+      }
+      pending = retry;
+    }
+
+    isApplying = false;
+    const notes = [];
+    if (unknown.length) notes.push(`${unknown.length} unknown`);
+    if (invalidLines.length) notes.push(`${invalidLines.length} bad lines`);
+    if (failures.length) notes.push(failures.join("; "));
+    if (vehicleChanged) notes.push("Re-record old paths");
+    pidSaveStatus.textContent = `Imported ${updated + unchanged}/${parsed.size} (${updated} updated, ${unchanged} unchanged)${notes.length ? ` · ${notes.join(" · ")}` : ""}`;
+    updateEditor();
+  }
+
+  pidExportBtn.addEventListener("click", exportAllParameters);
+  pidImportBtn.addEventListener("click", () => {
+    if (pidImportBtn.disabled) return;
+    pidImportFile.value = "";
+    pidImportFile.click();
+  });
+  pidImportFile.addEventListener("change", () => {
+    const file = pidImportFile.files?.[0];
+    pidImportFile.value = "";
+    if (file) importAllParameters(file);
+  });
 
   cmdStartBtn.addEventListener("click", () => sendCommand(Protocol.CMD_START));
   cmdStopBtn.addEventListener("click", () => sendCommand(Protocol.CMD_STOP));

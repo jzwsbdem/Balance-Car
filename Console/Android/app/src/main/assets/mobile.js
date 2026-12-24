@@ -101,6 +101,8 @@
     get("group").disabled = editorBusy;
     get("apply").disabled = !online || editorBusy || !GroupDrafts().length;
     get("save").disabled = !online || state.balance !== 0 || editorBusy || drafts.size > 0 || !values.size;
+    get("exportTxt").disabled = editorBusy || !values.size;
+    get("importTxt").disabled = !online || editorBusy || !values.size;
     for (const input of get("parameters").querySelectorAll("input")) input.disabled = !online || editorBusy || !values.has(Number(input.dataset.slot));
   }
 
@@ -108,7 +110,7 @@
     lastSync = performance.now();
     await link.sendFrame(P.FRAME_SYNC, [P.VERSION]);
     await link.sendFrame(P.FRAME_SYNC, [P.VERSION,
-      P.SYNC_PITCH_SOURCE | P.SYNC_REMOTE_RAMP | P.SYNC_YAW_RATE_EXTRA | P.SYNC_TURN_LEAD | P.SYNC_GOAL_DECEL | P.SYNC_SPEED_FF]);
+      P.SYNC_PITCH_SOURCE | P.SYNC_REMOTE_RAMP | P.SYNC_YAW_RATE_EXTRA | P.SYNC_TURN_LEAD | P.SYNC_GOAL_DECEL | P.SYNC_SPEED_FF | P.SYNC_LOOP2_MOTION]);
   }
 
   function Reset() {
@@ -152,6 +154,20 @@
       if (!activePanel) return false;
       ClosePanel();
       return true;
+    },
+    exportResult(_ok, message) {
+      if (activePanel?.id !== "editor") OpenPanel("editor");
+      set("editorStatus", message || "");
+      Refresh();
+    },
+    importResult(_ok, message) {
+      if (activePanel?.id !== "editor") OpenPanel("editor");
+      set("editorStatus", message || "");
+      Refresh();
+    },
+    importText(text) {
+      if (activePanel?.id !== "editor") OpenPanel("editor");
+      ImportAll(text);
     }
   };
 
@@ -159,7 +175,7 @@
     const view = new DataView(bytes.buffer, bytes.byteOffset, length);
     if (type === P.FRAME_RESULT && length === 8) requests.accept(bytes);
     if (type === P.FRAME_TELEMETRY && length === 81 && bytes[63] === P.VERSION) Telemetry(bytes, view);
-    if (type === P.FRAME_PID_V2 && [156, 160, 164, 172, 180, 184, 192, 196].includes(length)) {
+    if (type === P.FRAME_PID_V2 && [156, 160, 164, 172, 180, 184, 192, 196, 208].includes(length)) {
       for (const row of MobileParameters) {
         if ((row.slot + 1) * 4 <= length) {
           const value = view.getFloat32(row.slot * 4, true);
@@ -389,7 +405,129 @@
   get("calibrate").onclick = () => Command(P.CMD_CALIBRATE);
   get("stop").onclick = () => Command(P.CMD_STOP);
   get("cutOutput").onclick = () => { OpenPanel("system"); Command(P.CMD_STOP); };
+  function NormalizeKey(name) {
+    return name.toLowerCase().replace(/\s+/g, " ").trim();
+  }
+
+  function ExportAll() {
+    if (get("exportTxt").disabled) return;
+    const lines = [];
+    for (const row of MobileParameters) {
+      if (!values.has(row.slot)) continue;
+      const value = values.get(row.slot);
+      if (!Number.isFinite(value)) continue;
+      lines.push(`${row.key}: ${value.toFixed(3)}`);
+    }
+    if (!lines.length) {
+      set("editorStatus", "Export failed · no synced parameters");
+      return;
+    }
+    const now = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    set("editorStatus", `Exporting ${lines.length} parameters…`);
+    NativeBLE.exportText(`balance-car-params-${stamp}.txt`, `${lines.join("\r\n")}\r\n`);
+  }
+
+  async function ImportAll(text) {
+    if (editorBusy) return;
+    if (!Online() || !values.size) {
+      set("editorStatus", "Import failed · device offline");
+      return;
+    }
+    const rowByKey = new Map();
+    for (const row of MobileParameters) rowByKey.set(NormalizeKey(row.key), row);
+    for (const [alias, canonical] of [
+      ["global bmax speed", "global hold speed limit"],
+      ["global speed feed forward", "speed feed forward"],
+      ["remote rmax speed", "remote max speed"],
+      ["route straight", "loop1 straight"],
+      ["route arc", "loop1 arc"],
+      ["route brake dist", "loop1 brake dist"]
+    ]) {
+      if (rowByKey.has(canonical)) rowByKey.set(alias, rowByKey.get(canonical));
+    }
+
+    const parsed = new Map();
+    let unknown = 0;
+    let badLines = 0;
+    for (const rawLine of String(text || "").replace(/^\uFEFF/, "").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#") || line.startsWith("//")) continue;
+      const match = line.match(/^([^:=]+?)\s*[:=]\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)$/);
+      if (!match) { badLines++; continue; }
+      const row = rowByKey.get(NormalizeKey(match[1]));
+      const value = Number(match[2]);
+      if (!row) { unknown++; continue; }
+      if (!Number.isFinite(Math.fround(value))) { badLines++; continue; }
+      parsed.set(row, value);
+    }
+    if (!parsed.size) {
+      set("editorStatus", `Import failed · no valid parameters${badLines ? ` (${badLines} bad lines)` : ""}`);
+      return;
+    }
+
+    editorBusy = true;
+    const currentSession = session;
+    let updated = 0;
+    let unchanged = 0;
+    let pending = [];
+    const failures = [];
+    for (const [row, value] of parsed) {
+      if (!values.has(row.slot)) { failures.push(`${row.key} unavailable`); continue; }
+      const current = values.get(row.slot);
+      if (Number.isFinite(current) && Math.fround(current) === Math.fround(value)) {
+        drafts.delete(row.slot);
+        unchanged++;
+      } else {
+        pending.push([row, value]);
+      }
+    }
+    UpdateValues();
+    Refresh();
+
+    try {
+      for (let pass = 0; pass < 2 && pending.length; pass++) {
+        const retry = [];
+        for (const [row, value] of pending) {
+          if (currentSession !== session) return;
+          if (!Online()) throw new Error("Device unavailable");
+          const payload = new Uint8Array(6);
+          payload[0] = row.loop;
+          payload[1] = row.index;
+          new DataView(payload.buffer).setFloat32(2, value, true);
+          set("editorStatus", `Importing ${updated + unchanged}/${parsed.size} · ${row.key}…`);
+          const reply = await requests.send(P.FRAME_PID_SET_V2, payload);
+          if (currentSession !== session) return;
+          if (reply.code !== 0) {
+            if (pass === 0) retry.push([row, value]);
+            else failures.push(`${row.key} ${results[reply.code] ?? "Rejected"}`);
+            continue;
+          }
+          values.set(row.slot, reply.effective);
+          drafts.delete(row.slot);
+          updated++;
+          UpdateValues();
+          oled.showMenu(menu.view());
+        }
+        pending = retry;
+      }
+      const notes = [];
+      if (unknown) notes.push(`${unknown} unknown`);
+      if (badLines) notes.push(`${badLines} bad lines`);
+      if (failures.length) notes.push(failures.join("; "));
+      set("editorStatus", `Imported ${updated + unchanged}/${parsed.size} (${updated} updated, ${unchanged} unchanged)${notes.length ? ` · ${notes.join(" · ")}` : ""}`);
+    } catch (error) {
+      if (currentSession === session) set("editorStatus", `Imported ${updated + unchanged}/${parsed.size} · ${error.message}`);
+    } finally {
+      editorBusy = false;
+      Refresh();
+    }
+  }
+
   get("apply").onclick = Apply;
+  get("exportTxt").onclick = ExportAll;
+  get("importTxt").onclick = () => { if (!get("importTxt").disabled) NativeBLE.importText(); };
   get("save").onclick = async () => {
     if (editorBusy) return;
     editorBusy = true;

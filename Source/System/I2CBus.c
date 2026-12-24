@@ -3,6 +3,7 @@
 #include "Critical.h"
 
 #define I2C_DEFAULT_TIMEOUT_MS 5U
+#define I2C_SOFT_STRETCH_TIMEOUT_US 100U
 
 static uint8_t I2CBusSoftValid(const I2CBus* bus)
 {
@@ -20,9 +21,29 @@ static void I2CBusSoftDelay(const I2CBus* bus)
         DelayUs(bus->delayUs);
 }
 
+static void I2CBusWaitSCLHigh(const I2CBus* bus)
+{
+    uint32_t cyclesPerUs = SystemCoreClock / 1000000U;
+    uint32_t start;
+    uint32_t timeoutCycles;
+
+    if (!cyclesPerUs)
+        return;
+
+    start = DelayGetCycleCount();
+    timeoutCycles = cyclesPerUs * I2C_SOFT_STRETCH_TIMEOUT_US;
+    while (HAL_GPIO_ReadPin(bus->sclPort, bus->sclPin) == GPIO_PIN_RESET)
+    {
+        if ((uint32_t)(DelayGetCycleCount() - start) >= timeoutCycles)
+            break;
+    }
+}
+
 static void I2CBusWriteSCL(const I2CBus* bus, uint8_t isHigh)
 {
     HAL_GPIO_WritePin(bus->sclPort, bus->sclPin, isHigh ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    if (isHigh)
+        I2CBusWaitSCLHigh(bus);
     I2CBusSoftDelay(bus);
 }
 

@@ -1,7 +1,7 @@
 #pragma once
 #include "Editor.h"
 
-#define EDITOR_PARAMETER_COUNT 49U
+#define EDITOR_PARAMETER_COUNT 52U
 
 typedef enum
 {
@@ -30,6 +30,8 @@ typedef enum
     parameterLoop1GoalDecel,
     parameterLoop2GoalDecel,
     parameterSpeedFeedForward,
+    parameterYawRateFeedForward,
+    parameterLoop2Ramp,
     parameterGroupCount
 }
 ParameterGroupId;

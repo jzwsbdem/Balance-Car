@@ -9,6 +9,7 @@
 #define INDICATOR_IDLE_HALF_PERIOD_MS 500U
 #define INDICATOR_BALANCE_HALF_PERIOD_MS 125U
 #define INDICATOR_PWM_TICKS 2000U
+#define INDICATOR_PWM_MIN_TICKS 10U
 
 static const Buzzer* indicatorBuzzer;
 static const LED* trackLED;
@@ -36,7 +37,12 @@ static void IndicatorTask()
     }
     phase = (now - breathTick) % period;
     breathTick = now - phase;
-    statusOnTicks = (uint16_t)((phase <= halfPeriod ? phase : period - phase) * INDICATOR_PWM_TICKS / halfPeriod);
+    uint16_t onTicks = (uint16_t)((phase <= halfPeriod ? phase : period - phase) * INDICATOR_PWM_TICKS / halfPeriod);
+    if (onTicks < INDICATOR_PWM_MIN_TICKS)
+        onTicks = 0U;
+    else if (onTicks > INDICATOR_PWM_TICKS - INDICATOR_PWM_MIN_TICKS)
+        onTicks = INDICATOR_PWM_TICKS;
+    statusOnTicks = onTicks;
 }
 
 void IndicatorOnTimer()

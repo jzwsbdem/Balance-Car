@@ -28,7 +28,7 @@ static const I2CBus trackI2C =
     .sclPin = TRACK_SCL_Pin,
     .sdaPort = TRACK_SDA_GPIO_Port,
     .sdaPin = TRACK_SDA_Pin,
-    .delayUs = 10
+    .delayUs = 3
 };
 Greyscale greyscale = { .bus = &trackI2C, .address = 0x4C };
 #pragma endregion

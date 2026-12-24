@@ -5,14 +5,27 @@
 
 static void SerialKickTx(Serial* device)
 {
-    if (device->isTxActive || device->txHead == device->txTail)
+    uint16_t head;
+    uint16_t tail;
+    uint16_t chunk;
+
+    if (device->isTxActive)
         return;
 
-    device->txByte = device->txBuffer[device->txTail];
+    head = device->txHead;
+    tail = device->txTail;
+    if (head == tail)
+        return;
+
+    chunk = head > tail ? (uint16_t)(head - tail) : (uint16_t)(SERIAL_BUFFER_SIZE - tail);
+    device->txChunkLength = chunk;
     device->isTxActive = 1;
 
-    if (HAL_UART_Transmit_IT(device->handle, &device->txByte, 1) != HAL_OK)
+    if (HAL_UART_Transmit_IT(device->handle, &device->txBuffer[tail], chunk) != HAL_OK)
+    {
+        device->txChunkLength = 0;
         device->isTxActive = 0;
+    }
 }
 
 void SerialInit(Serial* device)
@@ -136,7 +149,8 @@ void SerialOnRx(Serial* device)
 
 void SerialOnTx(Serial* device)
 {
-    device->txTail = (device->txTail + 1U) % SERIAL_BUFFER_SIZE;
+    device->txTail = (uint16_t)((device->txTail + device->txChunkLength) % SERIAL_BUFFER_SIZE);
+    device->txChunkLength = 0;
     device->isTxActive = 0;
 
     SerialKickTx(device);

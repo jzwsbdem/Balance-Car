@@ -1,4 +1,5 @@
 #include "LogicReplay.h"
+#include "Car.h"
 #include "Estimator.h"
 #include "Steering.h"
 #include "Motion.h"
@@ -365,7 +366,7 @@ uint8_t LogicReplayRecordToggle()
 
 void LogicReplayArm()
 {
-    if (!isInitialized || replayData.state != replayIdle || BalanceGet()->state != balanceStopped)
+    if (!isInitialized || replayData.state != replayIdle || CarIsBusy())
         return;
 
     if (replayData.pathState != replayPathValid)
@@ -471,7 +472,7 @@ void LogicReplayStop()
 
 uint8_t LogicReplaySavePath()
 {
-    if (!isInitialized || replayData.state != replayIdle || BalanceGet()->state != balanceStopped)
+    if (!isInitialized || replayData.state != replayIdle || CarIsBusy())
         return 0;
     if (replayData.pathState != replayPathValid)
     {
@@ -501,7 +502,7 @@ uint8_t LogicReplaySavePath()
 
 uint8_t LogicReplayClearPath()
 {
-    if (!isInitialized || replayData.state != replayIdle || BalanceGet()->state != balanceStopped)
+    if (!isInitialized || replayData.state != replayIdle || CarIsBusy())
         return 0;
 
     ReporterBegin(reporterModeReplay);

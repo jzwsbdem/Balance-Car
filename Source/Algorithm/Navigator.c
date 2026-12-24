@@ -76,6 +76,28 @@ uint8_t NavigatorCorrect(Navigator* nav, float refX, float refY, float alpha)
     return 1;
 }
 
+uint8_t NavigatorCorrectYaw(Navigator* nav, float refLocalYaw, float alpha)
+{
+    float error;
+    float delta;
+
+    if (!nav || !nav->isInitialized || !nav->pose.isValid)
+        return 0;
+
+    if (!isfinite(refLocalYaw) || !isfinite(alpha) || alpha <= 0.0f || alpha > 1.0f)
+        return 0;
+
+    error = MathWrapAngle(nav->pose.yaw - refLocalYaw);
+    delta = alpha * error;
+    if (!isfinite(delta))
+        return 0;
+
+    nav->baseYaw += delta;
+    nav->lastYaw -= delta;
+    nav->pose.yaw -= delta;
+    return 1;
+}
+
 float NavigatorDistanceTo(const Navigator* nav, float targetX, float targetY)
 {
     float dist;

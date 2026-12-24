@@ -1,6 +1,6 @@
 #pragma once
 #include "Greyscale.h"
-#include "FMedian.h"
+#include "FLowPass.h"
 #include <stdint.h>
 
 typedef struct
@@ -28,7 +28,7 @@ typedef struct
 {
     TrackerConfig config;
     TrackerData data;
-    FMedian positionFilter;
+    FLowPass rateFilter;
     uint8_t lostCount;
     uint8_t isInitialized;
 }

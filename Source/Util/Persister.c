@@ -10,7 +10,8 @@
 #include <math.h>
 
 
-#define PARAMETER_FLASH_VERSION 11U
+#define PARAMETER_FLASH_VERSION 12U
+#define PARAMETER_V11_COUNT 49U
 #define PARAMETER_V10_COUNT 48U
 #define PARAMETER_V9_COUNT 46U
 #define PARAMETER_V8_COUNT 45U
@@ -112,6 +113,8 @@ uint8_t PersisterLoad()
         count = PARAMETER_V9_COUNT;
     else if (version == 10U)
         count = PARAMETER_V10_COUNT;
+    else if (version == 11U)
+        count = PARAMETER_V11_COUNT;
     if (length != count * sizeof(float))
         goto invalid;
     for (uint32_t i = count; i < EDITOR_PARAMETER_COUNT; i++)
@@ -185,12 +188,16 @@ uint8_t PersisterLoad()
         !EditorWrite(rampGroup, 1, values[PARAMETER_V6_COUNT + 1U]))
         goto invalid;
     const ParameterGroup* yawRateGroup = EditorConfigGet(parameterYawRateExtra);
+    const ParameterGroup* loop2RampGroup = EditorConfigGet(parameterLoop2Ramp);
     if (!EditorWrite(yawRateGroup, 0, values[PARAMETER_V7_COUNT]) ||
         !EditorWrite(yawRateGroup, 1, values[PARAMETER_V7_COUNT + 1U]) ||
         !EditorWrite(EditorConfigGet(parameterLoop2TurnLead), 0, values[PARAMETER_V8_COUNT]) ||
         !EditorWrite(EditorConfigGet(parameterLoop1GoalDecel), 0, values[PARAMETER_V9_COUNT]) ||
         !EditorWrite(EditorConfigGet(parameterLoop2GoalDecel), 0, values[PARAMETER_V9_COUNT + 1U]) ||
-        !EditorWrite(EditorConfigGet(parameterSpeedFeedForward), 0, values[PARAMETER_V10_COUNT]))
+        !EditorWrite(EditorConfigGet(parameterSpeedFeedForward), 0, values[PARAMETER_V10_COUNT]) ||
+        !EditorWrite(EditorConfigGet(parameterYawRateFeedForward), 0, values[PARAMETER_V11_COUNT]) ||
+        !EditorWrite(loop2RampGroup, 0, values[PARAMETER_V11_COUNT + 1U]) ||
+        !EditorWrite(loop2RampGroup, 1, values[PARAMETER_V11_COUNT + 2U]))
         goto invalid;
     isSaved = !wasMigrated;
     wasLoaded = 1;

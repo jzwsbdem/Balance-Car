@@ -9,8 +9,8 @@ typedef struct
     uint8_t rxBuffer[SERIAL_BUFFER_SIZE];
     uint32_t rxTicks[SERIAL_BUFFER_SIZE];
     uint8_t txBuffer[SERIAL_BUFFER_SIZE];
-    volatile uint16_t rxHead, rxTail, txHead, txTail;
-    uint8_t rxByte, txByte;
+    volatile uint16_t rxHead, rxTail, txHead, txTail, txChunkLength;
+    uint8_t rxByte;
     volatile uint8_t isRxActive, isTxActive;
     volatile uint32_t rxOverflowCount, errorCount, txRejectedCount;
 }

@@ -89,17 +89,20 @@
                 <option value="14">Filters / Kalman</option>
                 <option value="15">Filters / Mahony</option>
                 <option value="16">Filters / Reference</option>
-                <option value="3">Pitch PID</option>
-                <option value="2">Speed PID</option>
-                <option value="0">Position PID</option>
-                <option value="4">Single Loop Route</option>
-                <option value="8">Figure Eight Route</option>
-                <option value="5">Yaw PID</option>
-                <option value="6">Yaw Rate PID</option>
-                <option value="7">Line Follow PID</option>
-                <option value="9">Replay</option>
-                <option value="10">Remote</option>
+                <option value="3">PID / Pitch</option>
+                <option value="2">PID / Speed</option>
+                <option value="0">PID / Position</option>
+                <option value="5">PID / Yaw</option>
+                <option value="6">PID / Yaw Rate</option>
+                <option value="7">PID / Line Follow</option>
+                <option value="4">Modes / Single Loop (Loop1)</option>
+                <option value="8">Modes / Figure Eight (Loop2)</option>
+                <option value="9">Modes / Replay</option>
+                <option value="10">Modes / Remote</option>
               </select>
+              <button id="pidExportBtn" disabled title="Export all parameters as TXT">EXPORT</button>
+              <button id="pidImportBtn" disabled title="Import all parameters from TXT and apply to device">IMPORT</button>
+              <input id="pidImportFile" type="file" accept=".txt,text/plain" hidden />
               <button id="pidApplyBtn" disabled>APPLY</button>
               <button id="pidSaveBtn" disabled title="Save applied parameters to Flash while stopped">SAVE</button>
             </div>
@@ -125,227 +128,24 @@
                 </tr>
                 <tr class="pid-row" data-slot="1" data-loop="1" data-idx="0" data-display-group="global" data-step="0.01" data-min="0.05" data-max="0.4">
                   <td>Global</td>
-                  <td>BMax Speed <span class="param-unit">m/s</span></td>
+                  <td>Hold Speed Limit <span class="param-unit">m/s</span></td>
                   <td><input class="pid-input" type="text" value="0.400" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-
                 <tr class="pid-row" data-slot="39" data-loop="17" data-idx="0" data-display-group="global" data-step="0.1" data-min="0" data-max="5">
                   <td>Global</td>
                   <td>Start Boost <span class="param-unit">%</span></td>
                   <td><input class="pid-input" type="text" value="0.0" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-
-                <tr class="pid-row" data-slot="40" data-loop="18" data-display-group="global" data-idx="0" data-step="1" data-min="0" data-max="2">
+                <tr class="pid-row" data-slot="40" data-loop="18" data-idx="0" data-display-group="global" data-step="1" data-min="0" data-max="2">
                   <td>Global</td>
                   <td>Pitch Source <span class="param-unit">0 Complementary / 1 Kalman / 2 Mahony</span></td>
                   <td><input class="pid-input" type="text" value="0" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
 
-                <tr class="pid-row" data-slot="48" data-loop="24" data-idx="0" data-display-group="global" data-step="2" data-min="-120" data-max="120">
-                  <td>Global</td>
-                  <td>Speed Feed Forward <span class="param-unit">%/m/s</span></td>
-                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="3"><td colspan="4">02 // PITCH PID</td></tr>
-                <tr class="pid-row" data-slot="4" data-loop="3" data-idx="0" data-step="1" data-min="-1000" data-max="1000">
-                  <td>Pitch</td>
-                  <td>Kp</td>
-                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="5" data-loop="3" data-idx="1" data-step="0.1" data-min="-1000" data-max="1000">
-                  <td>Pitch</td>
-                  <td>Kd</td>
-                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="2"><td colspan="4">03 // SPEED PID</td></tr>
-                <tr class="pid-row" data-slot="2" data-loop="2" data-idx="0" data-step="0.1" data-min="-1000" data-max="1000">
-                  <td>Speed</td>
-                  <td>Kp</td>
-                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="3" data-loop="2" data-idx="1" data-step="0.001" data-min="-1000" data-max="1000">
-                  <td>Speed</td>
-                  <td>Ki</td>
-                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="0"><td colspan="4">04 // POSITION PID</td></tr>
-                <tr class="pid-row" data-slot="0" data-loop="0" data-idx="0" data-step="0.1" data-min="-1000" data-max="1000">
-                  <td>Position</td>
-                  <td>Kp</td>
-                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="4"><td colspan="4">05 // SINGLE LOOP ROUTE</td></tr>
-                <tr class="pid-row" data-slot="7" data-loop="4" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
-                  <td>Route</td>
-                  <td>Straight <span class="param-unit">m/s</span></td>
-                  <td><input class="pid-input" type="text" value="0.280" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="8" data-loop="4" data-idx="1" data-step="0.01" data-min="0.05" data-max="0.4">
-                  <td>Route</td>
-                  <td>Arc <span class="param-unit">m/s</span></td>
-                  <td><input class="pid-input" type="text" value="0.200" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="9" data-loop="4" data-idx="2" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
-                  <td>Route</td>
-                  <td>Brake dist <span class="param-unit">m</span></td>
-                  <td><input class="pid-input" type="text" value="0.200" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-row" data-slot="46" data-loop="22" data-idx="0" data-display-group="4" data-step="0.01" data-min="0.01" data-max="3.4028234663852886e38">
-                  <td>Loop1</td>
-                  <td>Goal Decel <span class="param-unit">m/s²</span></td>
-                  <td><input class="pid-input" type="text" value="0.350" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="8"><td colspan="4">06 // FIGURE EIGHT ROUTE</td></tr>
-                <tr class="pid-row" data-slot="14" data-loop="8" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
-                  <td>Loop2</td>
-                  <td>Straight <span class="param-unit">m/s</span></td>
-                  <td><input class="pid-input" type="text" value="0.280" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="15" data-loop="8" data-idx="1" data-step="0.01" data-min="0.05" data-max="0.4">
-                  <td>Loop2</td>
-                  <td>Arc <span class="param-unit">m/s</span></td>
-                  <td><input class="pid-input" type="text" value="0.200" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="16" data-loop="8" data-idx="2" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
-                  <td>Loop2</td>
-                  <td>Brake dist <span class="param-unit">m</span></td>
-                  <td><input class="pid-input" type="text" value="0.250" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="47" data-loop="23" data-idx="0" data-display-group="8" data-step="0.01" data-min="0.01" data-max="3.4028234663852886e38">
-                  <td>Loop2</td>
-                  <td>Goal Decel <span class="param-unit">m/s²</span></td>
-                  <td><input class="pid-input" type="text" value="0.350" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="17" data-loop="8" data-idx="3" data-step="1" data-min="1" data-max="4">
-                  <td>Loop2</td>
-                  <td>Laps</td>
-                  <td><input class="pid-input" type="text" value="4.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="45" data-loop="21" data-idx="0" data-display-group="8" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
-                  <td>Loop2</td>
-                  <td>Turn Lead <span class="param-unit">m</span></td>
-                  <td><input class="pid-input" type="text" value="0.150" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="5"><td colspan="4">07 // YAW PID</td></tr>
-                <tr class="pid-row" data-slot="10" data-loop="5" data-idx="0" data-step="0.05" data-min="0" data-max="20">
-                  <td>Yaw</td>
-                  <td>Kp</td>
-                  <td><input class="pid-input" type="text" value="2.500" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="6"><td colspan="4">08 // YAW RATE PID</td></tr>
-                <tr class="pid-row" data-slot="11" data-loop="6" data-idx="0" data-step="0.05" data-min="0" data-max="20">
-                  <td>Yaw Rate</td>
-                  <td>Kp</td>
-                  <td><input class="pid-input" type="text" value="4.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="43" data-loop="20" data-display-group="6" data-idx="0" data-step="0.05" data-min="0" data-max="20">
-                  <td>Yaw Rate</td>
-                  <td>Ki</td>
-                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="44" data-loop="20" data-display-group="6" data-idx="1" data-step="0.01" data-min="0" data-max="5">
-                  <td>Yaw Rate</td>
-                  <td>Kd</td>
-                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="7"><td colspan="4">09 // LINE FOLLOW PID</td></tr>
-                <tr class="pid-row" data-slot="12" data-loop="7" data-idx="0" data-step="0.05" data-min="0" data-max="20">
-                  <td>Line</td>
-                  <td>Kp</td>
-                  <td><input class="pid-input" type="text" value="2.200" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="13" data-loop="7" data-idx="1" data-step="0.01" data-min="0" data-max="20">
-                  <td>Line</td>
-                  <td>Kd</td>
-                  <td><input class="pid-input" type="text" value="0.150" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="9"><td colspan="4">10 // REPLAY</td></tr>
-                <tr class="pid-row" data-slot="18" data-loop="9" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
-                  <td>Replay</td>
-                  <td>Speed <span class="param-unit">m/s</span></td>
-                  <td><input class="pid-input" type="text" value="0.240" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="19" data-loop="9" data-idx="1" data-step="0.01" data-min="0.1" data-max="0.35">
-                  <td>Replay</td>
-                  <td>Lookahead <span class="param-unit">m</span></td>
-                  <td><input class="pid-input" type="text" value="0.180" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="20" data-loop="9" data-idx="2" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
-                  <td>Replay</td>
-                  <td>Brake dist <span class="param-unit">m</span></td>
-                  <td><input class="pid-input" type="text" value="0.250" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-
-                <tr class="pid-group-row" data-group-hdr="10"><td colspan="4">11 // REMOTE</td></tr>
-                <tr class="pid-row" data-slot="21" data-loop="10" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
-                  <td>Remote</td>
-                  <td>RMax Speed <span class="param-unit">m/s</span></td>
-                  <td><input class="pid-input" type="text" value="0.300" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="22" data-loop="10" data-idx="1" data-step="0.1" data-min="0.5" data-max="3.4028234663852886e38">
-                  <td>Remote</td>
-                  <td>Max turn <span class="param-unit">rad/s</span></td>
-                  <td><input class="pid-input" type="text" value="2.000" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="23" data-loop="10" data-idx="2" data-step="0.1" data-min="0.2" data-max="5">
-                  <td>Remote</td>
-                  <td>Timeout <span class="param-unit">s</span></td>
-                  <td><input class="pid-input" type="text" value="0.500" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="41" data-loop="19" data-display-group="10" data-idx="0" data-step="0.05" data-min="0.05" data-max="2">
-                  <td>Remote</td>
-                  <td>Accel <span class="param-unit">m/s²</span></td>
-                  <td><input class="pid-input" type="text" value="0.800" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-row" data-slot="42" data-loop="19" data-display-group="10" data-idx="1" data-step="0.05" data-min="0.05" data-max="2">
-                  <td>Remote</td>
-                  <td>Decel <span class="param-unit">m/s²</span></td>
-                  <td><input class="pid-input" type="text" value="1.200" disabled /></td>
-                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
-                </tr>
-                <tr class="pid-group-row" data-group-hdr="11"><td colspan="4">12 // VEHICLE</td></tr>
+                <tr class="pid-group-row" data-group-hdr="11"><td colspan="4">02 // VEHICLE</td></tr>
                 <tr class="pid-row" data-slot="24" data-loop="11" data-idx="0" data-step="0.1" data-min="20" data-max="200">
                   <td>Vehicle</td>
                   <td>Left Diameter <span class="param-unit">mm</span></td>
@@ -376,14 +176,16 @@
                   <td><input class="pid-input" type="text" value="1061.268" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-group-row" data-group-hdr="12"><td colspan="4">13 // FILTERS / COMPLEMENTARY</td></tr>
+
+                <tr class="pid-group-row" data-group-hdr="12"><td colspan="4">03 // FILTERS / COMPLEMENTARY</td></tr>
                 <tr class="pid-row" data-slot="29" data-loop="12" data-idx="0" data-step="10" data-min="10" data-max="5000">
                   <td>Complementary</td>
                   <td>Tau <span class="param-unit">ms</span></td>
                   <td><input class="pid-input" type="text" value="500.000" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-group-row" data-group-hdr="13"><td colspan="4">14 // FILTERS / LOWPASS</td></tr>
+
+                <tr class="pid-group-row" data-group-hdr="13"><td colspan="4">04 // FILTERS / LOWPASS</td></tr>
                 <tr class="pid-row" data-slot="30" data-loop="13" data-idx="0" data-step="1" data-min="1" data-max="1000">
                   <td>LowPass</td>
                   <td>Speed Tau <span class="param-unit">ms</span></td>
@@ -396,7 +198,8 @@
                   <td><input class="pid-input" type="text" value="5.000" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-group-row" data-group-hdr="14"><td colspan="4">15 // FILTERS / KALMAN</td></tr>
+
+                <tr class="pid-group-row" data-group-hdr="14"><td colspan="4">05 // FILTERS / KALMAN</td></tr>
                 <tr class="pid-row" data-slot="32" data-loop="14" data-idx="0" data-step="0.1" data-min="0.001" data-max="1000">
                   <td>Kalman</td>
                   <td>Q Angle <span class="param-unit">x1e-5</span></td>
@@ -415,7 +218,8 @@
                   <td><input class="pid-input" type="text" value="1.000" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-group-row" data-group-hdr="15"><td colspan="4">16 // FILTERS / MAHONY</td></tr>
+
+                <tr class="pid-group-row" data-group-hdr="15"><td colspan="4">06 // FILTERS / MAHONY</td></tr>
                 <tr class="pid-row" data-slot="35" data-loop="15" data-idx="0" data-step="0.1" data-min="0" data-max="20">
                   <td>Mahony</td>
                   <td>Kp <span class="param-unit">1/s</span></td>
@@ -428,7 +232,8 @@
                   <td><input class="pid-input" type="text" value="0.050" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-group-row" data-group-hdr="16"><td colspan="4">17 // FILTERS / REFERENCE</td></tr>
+
+                <tr class="pid-group-row" data-group-hdr="16"><td colspan="4">07 // FILTERS / REFERENCE</td></tr>
                 <tr class="pid-row" data-slot="37" data-loop="16" data-idx="0" data-step="0.1" data-min="0" data-max="50">
                   <td>Reference</td>
                   <td>Full Error <span class="param-unit">%</span></td>
@@ -439,6 +244,224 @@
                   <td>Reference</td>
                   <td>Max Error <span class="param-unit">%</span></td>
                   <td><input class="pid-input" type="text" value="10.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="3"><td colspan="4">08 // PID / PITCH</td></tr>
+                <tr class="pid-row" data-slot="4" data-loop="3" data-idx="0" data-step="1" data-min="-1000" data-max="1000">
+                  <td>Pitch</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="5" data-loop="3" data-idx="1" data-step="0.1" data-min="-1000" data-max="1000">
+                  <td>Pitch</td>
+                  <td>Kd</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="2"><td colspan="4">09 // PID / SPEED</td></tr>
+                <tr class="pid-row" data-slot="2" data-loop="2" data-idx="0" data-step="0.1" data-min="-1000" data-max="1000">
+                  <td>Speed</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="3" data-loop="2" data-idx="1" data-step="0.001" data-min="-1000" data-max="1000">
+                  <td>Speed</td>
+                  <td>Ki</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="48" data-loop="24" data-idx="0" data-display-group="2" data-step="2" data-min="-120" data-max="120">
+                  <td>Speed</td>
+                  <td>Speed Feed Forward <span class="param-unit">%/m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="0"><td colspan="4">10 // PID / POSITION</td></tr>
+                <tr class="pid-row" data-slot="0" data-loop="0" data-idx="0" data-step="0.1" data-min="-1000" data-max="1000">
+                  <td>Position</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="5"><td colspan="4">11 // PID / YAW</td></tr>
+                <tr class="pid-row" data-slot="10" data-loop="5" data-idx="0" data-step="0.05" data-min="0" data-max="20">
+                  <td>Yaw</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="2.500" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="6"><td colspan="4">12 // PID / YAW RATE</td></tr>
+                <tr class="pid-row" data-slot="11" data-loop="6" data-idx="0" data-step="0.05" data-min="0" data-max="20">
+                  <td>Yaw Rate</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="4.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="43" data-loop="20" data-display-group="6" data-idx="0" data-step="0.05" data-min="0" data-max="20">
+                  <td>Yaw Rate</td>
+                  <td>Ki</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="44" data-loop="20" data-display-group="6" data-idx="1" data-step="0.01" data-min="0" data-max="5">
+                  <td>Yaw Rate</td>
+                  <td>Kd</td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="49" data-loop="25" data-display-group="6" data-idx="0" data-step="0.1" data-min="0" data-max="20">
+                  <td>Yaw Rate</td>
+                  <td>Yaw Rate Feed Forward <span class="param-unit">%/rad/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="7"><td colspan="4">13 // PID / LINE FOLLOW</td></tr>
+                <tr class="pid-row" data-slot="12" data-loop="7" data-idx="0" data-step="0.05" data-min="0" data-max="20">
+                  <td>Line</td>
+                  <td>Kp</td>
+                  <td><input class="pid-input" type="text" value="2.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="13" data-loop="7" data-idx="1" data-step="0.01" data-min="0" data-max="20">
+                  <td>Line</td>
+                  <td>Kd</td>
+                  <td><input class="pid-input" type="text" value="0.150" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="4"><td colspan="4">14 // MODES / SINGLE LOOP (LOOP1)</td></tr>
+                <tr class="pid-row" data-slot="7" data-loop="4" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Loop1</td>
+                  <td>Straight <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.280" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="8" data-loop="4" data-idx="1" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Loop1</td>
+                  <td>Arc <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="46" data-loop="22" data-idx="0" data-display-group="4" data-step="0.01" data-min="0.01" data-max="3.4028234663852886e38">
+                  <td>Loop1</td>
+                  <td>Goal Decel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="0.350" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="9" data-loop="4" data-idx="2" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
+                  <td>Loop1</td>
+                  <td>Brake dist <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="8"><td colspan="4">15 // MODES / FIGURE EIGHT (LOOP2)</td></tr>
+                <tr class="pid-row" data-slot="14" data-loop="8" data-idx="0" data-step="0.01" data-min="0.05" data-max="1.2">
+                  <td>Loop2</td>
+                  <td>Straight <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.280" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="15" data-loop="8" data-idx="1" data-step="0.01" data-min="0.05" data-max="1.2">
+                  <td>Loop2</td>
+                  <td>Arc <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="50" data-loop="26" data-idx="0" data-display-group="8" data-step="0.05" data-min="0.2" data-max="3">
+                  <td>Loop2</td>
+                  <td>Accel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="0.800" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="51" data-loop="26" data-idx="1" data-display-group="8" data-step="0.05" data-min="0.2" data-max="3">
+                  <td>Loop2</td>
+                  <td>Corner Decel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="1.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="47" data-loop="23" data-idx="0" data-display-group="8" data-step="0.01" data-min="0.01" data-max="3.4028234663852886e38">
+                  <td>Loop2</td>
+                  <td>Goal Decel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="0.350" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="45" data-loop="21" data-idx="0" data-display-group="8" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
+                  <td>Loop2</td>
+                  <td>Turn Lead <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.150" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="16" data-loop="8" data-idx="2" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
+                  <td>Loop2</td>
+                  <td>Brake dist <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.250" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="17" data-loop="8" data-idx="3" data-step="1" data-min="1" data-max="4">
+                  <td>Loop2</td>
+                  <td>Laps</td>
+                  <td><input class="pid-input" type="text" value="4.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="9"><td colspan="4">16 // MODES / REPLAY</td></tr>
+                <tr class="pid-row" data-slot="18" data-loop="9" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Replay</td>
+                  <td>Speed <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.240" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="19" data-loop="9" data-idx="1" data-step="0.01" data-min="0.1" data-max="0.35">
+                  <td>Replay</td>
+                  <td>Lookahead <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.180" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="20" data-loop="9" data-idx="2" data-step="0.01" data-min="0" data-max="3.4028234663852886e38">
+                  <td>Replay</td>
+                  <td>Brake dist <span class="param-unit">m</span></td>
+                  <td><input class="pid-input" type="text" value="0.250" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+
+                <tr class="pid-group-row" data-group-hdr="10"><td colspan="4">17 // MODES / REMOTE</td></tr>
+                <tr class="pid-row" data-slot="21" data-loop="10" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
+                  <td>Remote</td>
+                  <td>Max Speed <span class="param-unit">m/s</span></td>
+                  <td><input class="pid-input" type="text" value="0.300" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="22" data-loop="10" data-idx="1" data-step="0.1" data-min="0.5" data-max="3.4028234663852886e38">
+                  <td>Remote</td>
+                  <td>Max Turn <span class="param-unit">rad/s</span></td>
+                  <td><input class="pid-input" type="text" value="2.000" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="41" data-loop="19" data-display-group="10" data-idx="0" data-step="0.05" data-min="0.05" data-max="2">
+                  <td>Remote</td>
+                  <td>Accel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="0.800" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="42" data-loop="19" data-display-group="10" data-idx="1" data-step="0.05" data-min="0.05" data-max="2">
+                  <td>Remote</td>
+                  <td>Decel <span class="param-unit">m/s²</span></td>
+                  <td><input class="pid-input" type="text" value="1.200" disabled /></td>
+                  <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
+                </tr>
+                <tr class="pid-row" data-slot="23" data-loop="10" data-idx="2" data-step="0.1" data-min="0.2" data-max="5">
+                  <td>Remote</td>
+                  <td>Timeout <span class="param-unit">s</span></td>
+                  <td><input class="pid-input" type="text" value="0.500" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
               </tbody>

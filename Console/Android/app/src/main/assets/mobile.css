@@ -36,7 +36,8 @@ nav button{min-height:44px}
 dialog{color:var(--text);max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);padding:10px;margin:auto;overflow:auto;border-color:var(--accent)}
 dialog>.heading{margin:-10px -10px 8px}
 dialog::backdrop{background:#0009}
-.editor{width:680px}
+.editor{width:740px}
+.editor .tools{flex-wrap:wrap;justify-content:flex-end}
 .system{width:450px}
 .pad{width:760px}
 .parameters{margin-top:6px}

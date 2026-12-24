@@ -3,7 +3,12 @@
 #include "Persister.h"
 #include <stddef.h>
 
-enum { globalParameterContext = parameterGroupCount };
+enum
+{
+    globalParameterContext = parameterGroupCount,
+    loop1TrackContext,
+    loop2TrackContext
+};
 
 static MenuParameter parameter;
 
@@ -14,32 +19,34 @@ static uint8_t PageSettingsWriteValue(uint8_t context, uint8_t index, float valu
 static const MenuItem settingsItems[] =
 {
     { "Global", pageGlobalSettings, NULL },
-    { "Balance", pageBalanceSettings, NULL },
-    { "Anchor", pageHoldSettings, NULL }
+    { "PID", pagePIDSettings, NULL }
 };
 
 static const MenuItem loop1Items[] =
 {
     { "Global", pageGlobalSettings, NULL },
-    { "Balance", pageBalanceSettings, NULL },
-    { "Anchor", pageHoldSettings, NULL },
-    { "Motion", pageLoop1Motion, NULL }
+    { "PID", pagePIDSettings, NULL },
+    { "Loop1", pageLoop1Motion, NULL }
 };
 
 static const MenuItem loop2Items[] =
 {
     { "Global", pageGlobalSettings, NULL },
-    { "Balance", pageBalanceSettings, NULL },
-    { "Anchor", pageHoldSettings, NULL },
-    { "Motion", pageLoop2Motion, NULL }
+    { "PID", pagePIDSettings, NULL },
+    { "Loop2", pageLoop2Motion, NULL }
 };
 
 static const MenuItem remoteSettingsItems[] =
 {
     { "Global", pageGlobalSettings, NULL },
+    { "PID", pagePIDSettings, NULL },
+    { "Remote", pageRemoteParams, NULL }
+};
+
+static const MenuItem pidItems[] =
+{
     { "Balance", pageBalanceSettings, NULL },
-    { "Anchor", pageHoldSettings, NULL },
-    { "Motion", pageRemoteMotion, NULL }
+    { "Steering", pageSteeringSettings, NULL }
 };
 
 static void PageSettingsSave()
@@ -54,7 +61,16 @@ static const MenuItem balanceItems[] =
 {
     { "Pitch PID", pagePitchPID, NULL },
     { "Speed PID", pageSpeedPID, NULL },
-    { "Speed Feed Forward", pageSpeedFeedForward, NULL }
+    { "Speed Feed Forward", pageSpeedFeedForward, NULL },
+    { "Position PID", pagePositionPID, NULL }
+};
+
+static const MenuItem steeringItems[] =
+{
+    { "Yaw PID", pageYawPID, NULL },
+    { "Yaw Rate PID", pageYawRatePID, NULL },
+    { "Rate Feed Forward", pageYawRateFeedForward, NULL },
+    { "Line Follow PID", pageLineFollowPID, NULL }
 };
 
 static const MenuItem holdItems[] =
@@ -64,33 +80,27 @@ static const MenuItem holdItems[] =
 
 static const MenuItem motionItems[] =
 {
-    { "Route", pageLoop1Route, NULL },
-    { "Parking", pageLoop1Parking, NULL },
-    { "Yaw PID", pageYawPID, NULL },
-    { "Yaw Rate PID", pageYawRatePID, NULL },
-    { "Line Follow PID", pageLineFollowPID, NULL }
+    { "Speed", pageLoop1Route, NULL },
+    { "Accel & Decel", pageLoop1Parking, NULL },
+    { "Route", pageLoop1Track, NULL }
 };
 
 static const MenuItem loop2MotionItems[] =
 {
-    { "Route", pageLoop2Route, NULL },
-    { "Parking", pageLoop2Parking, NULL },
-    { "Yaw PID", pageYawPID, NULL },
-    { "Yaw Rate PID", pageYawRatePID, NULL },
-    { "Line Follow PID", pageLineFollowPID, NULL }
+    { "Speed", pageLoop2Route, NULL },
+    { "Accel & Decel", pageLoop2Ramp, NULL },
+    { "Route", pageLoop2Parking, NULL }
 };
 
 static const MenuItem replayMotionItems[] =
 {
-    { "Replay", pageReplayParams, NULL },
-    { "Yaw PID", pageYawPID, NULL },
-    { "Yaw Rate PID", pageYawRatePID, NULL }
+    { "Parameters", pageReplayParams, NULL },
+    { "Path", pageReplayStorage, NULL }
 };
 
 static const MenuItem remoteMotionItems[] =
 {
-    { "Remote", pageRemoteParams, NULL },
-    { "Yaw Rate PID", pageYawRatePID, NULL }
+    { "Remote", pageRemoteParams, NULL }
 };
 
 const MenuPageConfig pageSettingsConfig =
@@ -121,11 +131,25 @@ const MenuPageConfig pageSettingsRemoteMenuConfig =
     .count = sizeof(remoteSettingsItems) / sizeof(remoteSettingsItems[0])
 };
 
+const MenuPageConfig pageSettingsPIDConfig =
+{
+    .title = "PID",
+    .items = pidItems,
+    .count = sizeof(pidItems) / sizeof(pidItems[0])
+};
+
 const MenuPageConfig pageSettingsBalanceConfig =
 {
     .title = "Balance",
     .items = balanceItems,
     .count = sizeof(balanceItems) / sizeof(balanceItems[0])
+};
+
+const MenuPageConfig pageSettingsSteeringConfig =
+{
+    .title = "Steering",
+    .items = steeringItems,
+    .count = sizeof(steeringItems) / sizeof(steeringItems[0])
 };
 
 const MenuPageConfig pageSettingsHoldConfig =
@@ -137,21 +161,21 @@ const MenuPageConfig pageSettingsHoldConfig =
 
 const MenuPageConfig pageSettingsMotionConfig =
 {
-    .title = "Motion",
+    .title = "Loop1",
     .items = motionItems,
     .count = sizeof(motionItems) / sizeof(motionItems[0])
 };
 
 const MenuPageConfig pageSettingsLoop2MotionConfig =
 {
-    .title = "Motion",
+    .title = "Loop2",
     .items = loop2MotionItems,
     .count = sizeof(loop2MotionItems) / sizeof(loop2MotionItems[0])
 };
 
 const MenuPageConfig pageSettingsReplayMotionConfig =
 {
-    .title = "Motion",
+    .title = "Replay",
     .items = replayMotionItems,
     .count = sizeof(replayMotionItems) / sizeof(replayMotionItems[0])
 };
@@ -183,6 +207,16 @@ const MenuPageConfig pageSettingsYawRateConfig =
     .writeValue = PageSettingsWriteValue
 };
 
+const MenuPageConfig pageSettingsYawRateFeedForwardConfig =
+{
+    .title = "Yaw Rate Feed Forward",
+    .readParameter = PageSettingsReadParameter,
+    .count = 1,
+    .context = parameterYawRateFeedForward,
+    .readValue = PageSettingsReadValue,
+    .writeValue = PageSettingsWriteValue
+};
+
 const MenuPageConfig pageSettingsLineConfig =
 {
     .title = "Line Follow PID",
@@ -195,7 +229,7 @@ const MenuPageConfig pageSettingsLineConfig =
 
 const MenuPageConfig pageSettingsRouteConfig =
 {
-    .title = "Route",
+    .title = "Speed",
     .readParameter = PageSettingsReadParameter,
     .count = 2,
     .context = parameterLoop1Route,
@@ -205,9 +239,9 @@ const MenuPageConfig pageSettingsRouteConfig =
 
 const MenuPageConfig pageSettingsLoop2RouteConfig =
 {
-    .title = "Route",
+    .title = "Speed",
     .readParameter = PageSettingsReadParameter,
-    .count = 4,
+    .count = 2,
     .context = parameterLoop2Route,
     .readValue = PageSettingsReadValue,
     .writeValue = PageSettingsWriteValue
@@ -215,27 +249,47 @@ const MenuPageConfig pageSettingsLoop2RouteConfig =
 
 const MenuPageConfig pageSettingsLoop1ParkingConfig =
 {
-    .title = "Parking",
+    .title = "Accel & Decel",
     .readParameter = PageSettingsReadParameter,
-    .count = 2,
+    .count = 1,
     .context = parameterLoop1GoalDecel,
+    .readValue = PageSettingsReadValue,
+    .writeValue = PageSettingsWriteValue
+};
+
+const MenuPageConfig pageSettingsLoop1TrackConfig =
+{
+    .title = "Route",
+    .readParameter = PageSettingsReadParameter,
+    .count = 1,
+    .context = loop1TrackContext,
     .readValue = PageSettingsReadValue,
     .writeValue = PageSettingsWriteValue
 };
 
 const MenuPageConfig pageSettingsLoop2ParkingConfig =
 {
-    .title = "Parking",
+    .title = "Route",
     .readParameter = PageSettingsReadParameter,
-    .count = 2,
-    .context = parameterLoop2GoalDecel,
+    .count = 3,
+    .context = loop2TrackContext,
+    .readValue = PageSettingsReadValue,
+    .writeValue = PageSettingsWriteValue
+};
+
+const MenuPageConfig pageSettingsLoop2RampConfig =
+{
+    .title = "Accel & Decel",
+    .readParameter = PageSettingsReadParameter,
+    .count = 3,
+    .context = parameterLoop2Ramp,
     .readValue = PageSettingsReadValue,
     .writeValue = PageSettingsWriteValue
 };
 
 const MenuPageConfig pageSettingsReplayConfig =
 {
-    .title = "Replay",
+    .title = "Parameters",
     .readParameter = PageSettingsReadParameter,
     .count = 3,
     .context = parameterReplay,
@@ -335,26 +389,33 @@ static const ParameterGroup* PageSettingsGetGroup(uint8_t context, uint8_t* inde
         (*index)--;
         return EditorConfigGet(parameterYawRateExtra);
     }
-    if (context == parameterRemote && *index >= 3U)
+    if (context == parameterRemote)
     {
-        *index -= 3U;
-        return EditorConfigGet(parameterRemoteRamp);
+        if (*index == 2U || *index == 3U)
+        {
+            *index -= 2U;
+            return EditorConfigGet(parameterRemoteRamp);
+        }
+        if (*index == 4U)
+            *index = 2U;
+        return EditorConfigGet(parameterRemote);
     }
-    if (context == parameterLoop1GoalDecel || context == parameterLoop2GoalDecel)
+    if (context == loop1TrackContext)
+    {
+        *index = 2U;
+        return EditorConfigGet(parameterLoop1Route);
+    }
+    if (context == parameterLoop2Ramp && *index == 2U)
+    {
+        *index = 0U;
+        return EditorConfigGet(parameterLoop2GoalDecel);
+    }
+    if (context == loop2TrackContext)
     {
         if (*index == 0U)
-        {
-            *index = 2U;
-            return EditorConfigGet(context == parameterLoop1GoalDecel ? parameterLoop1Route : parameterLoop2Route);
-        }
-        *index = 0U;
-    }
-    if (context == parameterLoop2Route && *index == 2U)
-        *index = 3U;
-    else if (context == parameterLoop2Route && *index == 3U)
-    {
-        *index = 0;
-        return EditorConfigGet(parameterLoop2TurnLead);
+            return EditorConfigGet(parameterLoop2TurnLead);
+        *index = *index == 1U ? 2U : 3U;
+        return EditorConfigGet(parameterLoop2Route);
     }
     if (context != globalParameterContext)
         return EditorConfigGet((ParameterGroupId)context);

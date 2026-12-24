@@ -121,6 +121,8 @@ static uint8_t ParameterWriteRoute(uint8_t group, uint8_t index, float value)
 
 static float* ParameterLoop2RouteValue(LogicLoop2Route* route, uint8_t group, uint8_t index)
 {
+    if (group == parameterLoop2Ramp)
+        return index == 0U ? &route->accel : &route->cornerDecel;
     if (group == parameterLoop2GoalDecel)
         return &route->goalDecel;
     if (group == parameterLoop2TurnLead)
@@ -208,6 +210,11 @@ static uint8_t ParameterReadSteering(uint8_t context, uint8_t index, float* valu
 {
     if (context == parameterYaw)
         return SteeringGetSharedYawKp(value);
+    if (context == parameterYawRateFeedForward)
+    {
+        *value = SteeringGetSharedRateFeedForward();
+        return 1;
+    }
 
     PIDGains gains = SteeringGetSharedRateGains();
     *value = context == parameterYawRate ? gains.kp : (index == 0U ? gains.ki : gains.kd);
@@ -218,6 +225,8 @@ static uint8_t ParameterWriteSteering(uint8_t context, uint8_t index, float valu
 {
     if (context == parameterYaw)
         return SteeringSetSharedYawKp(value);
+    if (context == parameterYawRateFeedForward)
+        return SteeringSetSharedRateFeedForward(value);
 
     PIDGains gains = SteeringGetSharedRateGains();
     if (context == parameterYawRate)
@@ -349,7 +358,7 @@ static const ParameterInfo complementaryItems[] =
 static const ParameterInfo lowPassItems[] =
 {
     { "Speed Tau", 1.0f, 1.0f, 1000.0f, "ms" },
-    { "Pitch D Tau", 1.0f, 1.0f, 100.0f, "ms" }
+    { "PitchD Tau", 1.0f, 1.0f, 100.0f, "ms" }
 };
 static const ParameterInfo kalmanItems[] =
 {
@@ -372,7 +381,7 @@ static const ParameterInfo vehicleItems[] =
 {
     { "Left Dia", 0.1f, ESTIMATOR_MIN_DIAMETER * 1000.0f, ESTIMATOR_MAX_DIAMETER * 1000.0f, "mm" },
     { "Right Dia", 0.1f, ESTIMATOR_MIN_DIAMETER * 1000.0f, ESTIMATOR_MAX_DIAMETER * 1000.0f, "mm" },
-    { "Wheel Track", 0.1f, ESTIMATOR_MIN_TRACK * 1000.0f, ESTIMATOR_MAX_TRACK * 1000.0f, "mm" },
+    { "Track", 0.1f, ESTIMATOR_MIN_TRACK * 1000.0f, ESTIMATOR_MAX_TRACK * 1000.0f, "mm" },
     { "L Counts", 1.0f, ESTIMATOR_MIN_COUNTS, ESTIMATOR_MAX_COUNTS, "counts/rev" },
     { "R Counts", 1.0f, ESTIMATOR_MIN_COUNTS, ESTIMATOR_MAX_COUNTS, "counts/rev" }
 };
@@ -383,7 +392,7 @@ static const ParameterInfo positionItems[] =
 };
 static const ParameterInfo holdLimitItems[] =
 {
-    { "BMax Speed", 0.01f, 0.05f, 0.4f, "m/s" }
+    { "Hold Limit", 0.01f, 0.05f, 0.4f, "m/s" }
 };
 static const ParameterInfo speedItems[] =
 {
@@ -404,10 +413,15 @@ static const ParameterInfo routeItems[] =
 };
 static const ParameterInfo loop2RouteItems[] =
 {
-    { "Straight", 0.01f, 0.05f, 0.4f, "m/s" },
-    { "Arc", 0.01f, 0.05f, 0.4f, "m/s" },
+    { "Straight", 0.01f, 0.05f, 1.2f, "m/s" },
+    { "Arc", 0.01f, 0.05f, 1.2f, "m/s" },
     { "Brake dist", 0.01f, 0.0f, FLT_MAX, "m" },
     { "Laps", 1.0f, 1.0f, 4.0f, NULL }
+};
+static const ParameterInfo loop2RampItems[] =
+{
+    { "Accel", 0.05f, 0.2f, 3.0f, "m/s2" },
+    { "Corner Decel", 0.05f, 0.2f, 3.0f, "m/s2" }
 };
 static const ParameterInfo turnLeadItems[] =
 {
@@ -425,8 +439,8 @@ static const ParameterInfo replayItems[] =
 };
 static const ParameterInfo remoteItems[] =
 {
-    { "RMax Speed", 0.01f, 0.05f, 0.4f, "m/s" },
-    { "Max turn", 0.1f, 0.5f, FLT_MAX, "rad/s" },
+    { "Max Speed", 0.01f, 0.05f, 0.4f, "m/s" },
+    { "Max Turn", 0.1f, 0.5f, FLT_MAX, "rad/s" },
     { "Timeout", 0.1f, REMOTE_MIN_TIMEOUT_S, 5.0f, "s" }
 };
 static const ParameterInfo remoteRampItems[] =
@@ -442,6 +456,10 @@ static const ParameterInfo yawRateExtraItems[] =
 {
     { "Ki", 0.05f, 0.0f, 20.0f, NULL },
     { "Kd", 0.01f, 0.0f, 5.0f, NULL }
+};
+static const ParameterInfo yawRateFeedForwardItems[] =
+{
+    { "Gain", 0.1f, 0.0f, 20.0f, "%/rad/s" }
 };
 static const ParameterInfo lineItems[] =
 {
@@ -514,6 +532,8 @@ static const ParameterGroup groups[parameterGroupCount] =
     [parameterLoop1GoalDecel] = { goalDecelItems, 1, parameterLoop1GoalDecel, ParameterReadRoute, ParameterWriteRoute },
     [parameterLoop2GoalDecel] = { goalDecelItems, 1, parameterLoop2GoalDecel, ParameterReadLoop2Route, ParameterWriteLoop2Route },
     [parameterSpeedFeedForward] = { speedFeedForwardItems, 1, parameterSpeedFeedForward, ParameterReadSpeedFeedForward, ParameterWriteSpeedFeedForward },
+    [parameterYawRateFeedForward] = { yawRateFeedForwardItems, 1, parameterYawRateFeedForward, ParameterReadSteering, ParameterWriteSteering },
+    [parameterLoop2Ramp] = { loop2RampItems, sizeof(loop2RampItems) / sizeof(loop2RampItems[0]), parameterLoop2Ramp, ParameterReadLoop2Route, ParameterWriteLoop2Route },
     [parameterReplay] = { replayItems, sizeof(replayItems) / sizeof(replayItems[0]), parameterReplay, ParameterReadReplay, ParameterWriteReplay },
     [parameterRemote] = { remoteItems, sizeof(remoteItems) / sizeof(remoteItems[0]), parameterRemote, ParameterReadRemote, ParameterWriteRemote }
 };

@@ -7,6 +7,7 @@
 #define FLASH_MAGIC 0x53434632UL
 #define FLASH_COMMITTED 0x434F4D54UL
 #define FLASH_SECTOR_SIZE 0x00020000UL
+#define FLASH_IWDG_RELOAD_KEY 0xAAAAUL
 
 typedef struct
 {
@@ -175,17 +176,20 @@ static uint8_t FlashSaveRecord(FlashSlot slot, uint16_t version, const void* dat
     if (HAL_FLASH_Unlock() != HAL_OK)
         return 0;
 
-    if (FlashEraseSector(info) &&
+    IWDG->KR = FLASH_IWDG_RELOAD_KEY;
+    if (FlashEraseSector(info) && (IWDG->KR = FLASH_IWDG_RELOAD_KEY, 1U) &&
         FlashProgramBuffer(info->address, (const uint8_t*)&header, offsetof(FlashHeader, committed)) &&
         FlashProgramBuffer(info->address + sizeof(header), (const uint8_t*)data, length))
     {
         const FlashHeader* stored = (const FlashHeader*)(uintptr_t)info->address;
 
+        IWDG->KR = FLASH_IWDG_RELOAD_KEY;
         FLASH_FlushCaches();
         if (memcmp(stored, &header, offsetof(FlashHeader, committed)) == 0 &&
             FlashRecordCRC32(stored, (const uint8_t*)(stored + 1)) == header.crc32)
             ok = HAL_FLASH_Program(FLASH_TYPEPROGRAM_WORD, info->address + offsetof(FlashHeader, committed), FLASH_COMMITTED) == HAL_OK;
     }
+    IWDG->KR = FLASH_IWDG_RELOAD_KEY;
     FLASH_FlushCaches();
     HAL_FLASH_Lock();
     return ok && FlashReadRecord(info, &current);

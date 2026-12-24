@@ -2,18 +2,21 @@
 #include "MathUtil.h"
 #include <float.h>
 
-#define STEERING_MAX_YAW_RATE 3.0f
-#define STEERING_MAX_DUTY 12.0f
+#define STEERING_MAX_YAW_RATE 5.0f
+#define STEERING_MAX_DUTY 30.0f
+#define STEERING_MAX_INTEGRAL_DUTY 12.0f
 #define STEERING_DEFAULT_YAW_KP 2.5f
 #define STEERING_DEFAULT_RATE_KP 4.0f
 #define STEERING_MAX_KP 20.0f
 #define STEERING_MAX_KI 20.0f
 #define STEERING_MAX_KD 5.0f
+#define STEERING_MAX_FEED_FORWARD 20.0f
 #define STEERING_ACCELERATION_TAU 0.04f
 #define STEERING_RATE_ERROR_LIMIT (FLT_MAX / 1e9f)
 
 static float sharedYawKp = STEERING_DEFAULT_YAW_KP;
 static PIDGains sharedRateGains = { .kp = STEERING_DEFAULT_RATE_KP };
+static float sharedRateFeedForward = 0.0f;
 
 float SteeringWrapAngle(float angle)
 {
@@ -36,7 +39,7 @@ uint8_t SteeringInit(Steering* steering)
         .ki = sharedRateGains.ki,
         .kd = sharedRateGains.kd,
         .outputLimit = STEERING_MAX_DUTY,
-        .integralLimit = STEERING_MAX_DUTY * 0.5f
+        .integralLimit = STEERING_MAX_INTEGRAL_DUTY
     };
 
     if (!PIDInit(&steering->yawPID) || !PIDInit(&steering->ratePID) ||
@@ -169,6 +172,20 @@ uint8_t SteeringSetSharedRateGains(PIDGains gains)
     return 1;
 }
 
+float SteeringGetSharedRateFeedForward()
+{
+    return sharedRateFeedForward;
+}
+
+uint8_t SteeringSetSharedRateFeedForward(float value)
+{
+    if (!isfinite(value) || value < 0.0f || value > STEERING_MAX_FEED_FORWARD)
+        return 0;
+
+    sharedRateFeedForward = value;
+    return 1;
+}
+
 uint8_t SteeringUpdate(Steering* steering, const SteeringInput* input, float dt)
 {
     float targetRate;
@@ -243,7 +260,8 @@ uint8_t SteeringUpdate(Steering* steering, const SteeringInput* input, float dt)
     }
 
     steering->data.yawError = yawError;
-    steering->data.outputDuty = steering->ratePID.output;
+    steering->data.outputDuty = MathClamp(steering->ratePID.output + sharedRateFeedForward * targetRate,
+        -STEERING_MAX_DUTY, STEERING_MAX_DUTY);
     steering->data.isValid = 1;
     return 1;
 }
