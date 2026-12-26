@@ -21,7 +21,10 @@ main{display:grid;grid-template-columns:minmax(0,65fr) minmax(0,35fr);gap:6px;mi
 .heading{justify-content:space-between;font-size:11px;background:var(--panel-alt);border-bottom:1px solid var(--border);padding:3px 6px;flex-shrink:0}
 .panel>.heading{margin:-6px -6px 0}
 .heading strong{color:var(--accent);letter-spacing:.8px}
-.heading button,.heading select,.keys button{font-size:11px;padding-inline:5px}
+.heading button,.heading select,.heading input,.keys button{font-size:11px;padding-inline:5px}
+.exportVer{width:46px;min-height:34px;padding:4px;text-align:center;text-transform:uppercase;font-weight:700;letter-spacing:.5px}
+.exportVer::placeholder{color:var(--muted);opacity:.55}
+.exportVer:disabled{opacity:.35}
 #scope{flex:1;min-height:0;width:100%}
 .legend{display:flex;flex-wrap:wrap;gap:2px 8px;font-size:10px}
 .legend-item{display:inline-flex;align-items:center;gap:3px}

@@ -20,6 +20,7 @@
 #define LOOP2_GREY_MAX_AGE_MS 65U
 #define LOOP2_LINE_CONFIRM_FRAMES 3U
 #define LOOP2_ENTRY_CONFIRM_FRAMES 2U
+#define LOOP2_FINAL_EXIT_CONFIRM_FRAMES 2U
 #define LOOP2_SENSOR_OFFSET_M 0.070f
 #define LOOP2_RECOVERY_MS 600U
 #define LOOP2_RECOVERY_DIST_M 0.10f
@@ -39,7 +40,7 @@
 #define LOOP2_DIAG_LOOKAHEAD_M 0.10f
 #define LOOP2_DIAG_LATERAL_GAIN 2.0f
 #define LOOP2_DIAG_MIN_STANLEY_SPEED 0.20f
-#define LOOP2_BRAKE_OFFSET_M 0.10f
+#define LOOP2_BRAKE_LAG_S 0.20f
 #define LOOP2_BRAKE_ENVELOPE_SCALE 0.85f
 #define LOOP2_ARC_ENTRY_BLEND_M 0.12f
 #define LOOP2_ARC_JOIN_M 0.080f
@@ -56,6 +57,9 @@
 #define LOOP2_EXIT_MAX_DIST (TRACK_ARC_LENGTH_M + LOOP2_EXIT_LATE_M)
 #define LOOP2_EXIT_MIN_YAW (TRACK_ARC_ANGLE_RAD - MATH_DEG2RAD(LOOP2_EXIT_EARLY_DEG))
 #define LOOP2_EXIT_MAX_YAW (TRACK_ARC_ANGLE_RAD + MATH_DEG2RAD(LOOP2_EXIT_LATE_DEG))
+#define LOOP2_FINAL_EXIT_MIN_DIST 0.95f
+#define LOOP2_FINAL_EXIT_MIN_YAW MATH_DEG2RAD(120.0f)
+#define LOOP2_FINAL_EXIT_RADIUS_M 0.40f
 
 #define LOOP2_SPEED_STRAIGHT 0.28f
 #define LOOP2_SPEED_ARC 0.20f
@@ -68,6 +72,7 @@
 #define LOOP2_GOAL_TOLERANCE_M 0.05f
 #define LOOP2_STRAIGHT_ALIGN_ANGLE MATH_DEG2RAD(15.0f)
 #define LOOP2_ENTRY_ALIGN_ANGLE MATH_DEG2RAD(25.0f)
+#define LOOP2_FINAL_EXIT_ALIGN_ANGLE MATH_DEG2RAD(35.0f)
 #define LOOP2_SEARCH_ALIGN_ANGLE MATH_DEG2RAD(45.0f)
 #define LOOP2_ALIGN_ANGLE MATH_DEG2RAD(6.0f)
 #define LOOP2_ALIGN_RATE MATH_DEG2RAD(12.0f)
@@ -294,10 +299,17 @@ static void LogicLoop2CorrectExitPose(float goalX, float arcSign, float exitBase
 
 static uint8_t LogicLoop2CanLeaveArc(float dist, float yawDelta, float distToGoal, float yawError, uint8_t isFinalArc)
 {
-    if (loopData.isLineDetected || dist < LOOP2_EXIT_MIN_DIST)
+    if (loopData.isLineDetected)
         return 0;
 
-    if (!isFinalArc && distToGoal <= LOOP2_ROLLING_EXIT_RADIUS_M && yawError <= LOOP2_ROLLING_EXIT_ANGLE)
+    if (isFinalArc)
+        return dist >= LOOP2_FINAL_EXIT_MIN_DIST && yawDelta >= LOOP2_FINAL_EXIT_MIN_YAW &&
+            yawError <= LOOP2_FINAL_EXIT_ALIGN_ANGLE && distToGoal <= LOOP2_FINAL_EXIT_RADIUS_M;
+
+    if (dist < LOOP2_EXIT_MIN_DIST)
+        return 0;
+
+    if (distToGoal <= LOOP2_ROLLING_EXIT_RADIUS_M && yawError <= LOOP2_ROLLING_EXIT_ANGLE)
         return 1;
 
     return fabsf(lastLinePosition) <= LOOP2_LINE_EXIT_CENTER && yawDelta >= LOOP2_EXIT_MIN_YAW &&
@@ -646,7 +658,9 @@ void LogicLoop2Task()
 
             TrackDiagonalPoint diagPoint = TrackDiagonalProject(&diagonal, navigator.pose.x, navigator.pose.y,
                 direction, route.turnLead);
-            float remainingBrake = fmaxf(0.0f, diagonal.length * (1.0f - diagPoint.u) - LOOP2_BRAKE_OFFSET_M);
+            float actualSpeed = fmaxf(input->odometry.speed, 0.05f);
+            float remainingBrake = fmaxf(0.0f, diagonal.length * (1.0f - diagPoint.u) -
+                LOOP2_SENSOR_OFFSET_M - LOOP2_BRAKE_LAG_S * fmaxf(input->odometry.speed, 0.0f));
             if (route.straightSpeed > route.arcSpeed)
             {
                 float brakeSpeed = sqrtf(route.arcSpeed * route.arcSpeed +
@@ -655,14 +669,14 @@ void LogicLoop2Task()
             }
             else
                 speed = route.straightSpeed;
-            steerSpeed = MathClamp(fmaxf(input->odometry.speed, 0.05f), 0.0f, speed);
+            steerSpeed = actualSpeed;
             arcSign = direction;
             if (isEntrySearching)
             {
                 speed = fminf(speed, LOOP2_SEARCH_SPEED);
                 if (loopData.isLineDetected)
                 {
-                    targetYawRate = arcSign * MathClamp(input->odometry.speed, 0.0f, speed) / TRACK_ARC_RADIUS_M;
+                    targetYawRate = arcSign * actualSpeed / TRACK_ARC_RADIUS_M;
                     lineTerm = lineCorrection;
                 }
                 else
@@ -680,7 +694,7 @@ void LogicLoop2Task()
 
                 blend = LogicLoop2Blend(1.0f - distToGoal / LOOP2_POINT_RADIUS_M) *
                     ((float)lineFrames / LOOP2_ENTRY_CONFIRM_FRAMES);
-                targetYawRate += blend * (arcSign * MathClamp(input->odometry.speed, 0.0f, speed) /
+                targetYawRate += blend * (arcSign * actualSpeed /
                     TRACK_ARC_RADIUS_M - targetYawRate);
                 lineTerm = blend * lineCorrection;
 
@@ -721,12 +735,15 @@ void LogicLoop2Task()
             yawDelta = arcSign * (input->attitude.yaw - segmentStartYaw);
             loopData.segmentYaw = yawDelta;
             speed = route.arcSpeed;
-            blend = LogicLoop2Blend(dist / LOOP2_ARC_ENTRY_BLEND_M);
-            speed = arcEntrySpeed + blend * (speed - arcEntrySpeed);
+            if (arcEntrySpeed < speed)
+            {
+                blend = LogicLoop2Blend(dist / LOOP2_ARC_ENTRY_BLEND_M);
+                speed = arcEntrySpeed + blend * (speed - arcEntrySpeed);
+            }
             if (isFinalArc)
                 speed = MotionParkApproach(&parking, speed, input->odometry.speed, TRACK_ARC_LENGTH_M - dist,
                     route.brakeMargin, route.goalDecel, LOOP2_APPROACH_SPEED);
-            steerSpeed = MathClamp(input->odometry.speed, 0.0f, speed);
+            steerSpeed = fmaxf(input->odometry.speed, 0.0f);
             targetYawRate = arcSign * steerSpeed / TRACK_ARC_RADIUS_M;
 
             goalX = state == loop2SegCB ? TRACK_STRAIGHT_LENGTH_M : 0.0f;
@@ -743,9 +760,24 @@ void LogicLoop2Task()
             }
             lineTerm = lineCorrection;
             isLeavingArc = LogicLoop2CanLeaveArc(dist, yawDelta, distToGoal, yawErr, isFinalArc);
+            uint8_t isFinalEndZone = isFinalArc && dist >= LOOP2_FINAL_EXIT_MIN_DIST && yawDelta >= LOOP2_FINAL_EXIT_MIN_YAW;
             if (isLeavingArc)
+            {
                 isRecovering = 0;
-            if (!isLeavingArc && LogicLoop2RecoverLine(dist, now, isNewFrame, EXC_L2_EXIT, &speed, &targetYawRate))
+                if (isFinalArc)
+                {
+                    targetYawRate = 0.0f;
+                    feedForwardYawRate = 0.0f;
+                    lineTerm = 0.0f;
+                }
+            }
+            if (!isLeavingArc && isFinalEndZone && !loopData.isLineDetected)
+            {
+                targetYawRate = 0.0f;
+                feedForwardYawRate = 0.0f;
+                lineTerm = 0.0f;
+            }
+            if (!isLeavingArc && !isFinalEndZone && LogicLoop2RecoverLine(dist, now, isNewFrame, EXC_L2_EXIT, &speed, &targetYawRate))
             {
                 lineFrames = 0;
                 lineTerm = 0.0f;
@@ -758,7 +790,7 @@ void LogicLoop2Task()
             }
             if (isNewFrame)
                 lineFrames = isLeavingArc ? lineFrames + 1U : 0U;
-            if (lineFrames < LOOP2_LINE_CONFIRM_FRAMES)
+            if (lineFrames < (isFinalArc ? LOOP2_FINAL_EXIT_CONFIRM_FRAMES : LOOP2_LINE_CONFIRM_FRAMES))
                 break;
 
             if (!isFinalArc)

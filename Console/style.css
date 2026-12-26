@@ -278,6 +278,28 @@ button:disabled {
   flex-wrap: wrap;
 }
 
+.export-ver-input {
+  width: 48px;
+  padding: 4px 5px;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.export-ver-input::placeholder {
+  color: var(--muted);
+  opacity: 0.55;
+}
+
+.export-ver-input:focus {
+  border-color: var(--accent);
+}
+
+.export-ver-input:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .panel-bd {
   flex: 1;
   min-height: 0;

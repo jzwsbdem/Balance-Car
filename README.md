@@ -1573,7 +1573,7 @@ Suggested actions are troubleshooting guidance. The reporting module owns the ac
 <details>
 <summary><strong>Vehicle tuning parameters</strong> · V12 · 17 groups · 52 values</summary>
 
-These settings come from the project vehicle’s [PID.txt](PID.txt). They can differ from the firmware defaults. **Step** is the increment used by the Console editor. A dash indicates that the editor lists no unit. For Kalman noise settings, multiply the displayed value by the scale in the unit column.
+These settings come from the project vehicle’s [Params-20261224-164720-V12.txt](Parameters/Params-20261224-164720-V12.txt). They can differ from the firmware defaults. **Step** is the increment used by the Console editor. A dash indicates that the editor lists no unit. For Kalman noise settings, multiply the displayed value by the scale in the unit column.
 
 ### 01 · Global
 
@@ -1711,6 +1711,47 @@ These settings come from the project vehicle’s [PID.txt](PID.txt). They can di
 | 50 | Accel | 0.150 | m/s² | 0.05 | Acceleration limit |
 | 51 | Decel | 0.150 | m/s² | 0.05 | Deceleration limit |
 | 52 | Timeout | 0.500 | s | 0.1 | Time without fresh input before the controller requests a stop |
+
+</details>
+
+<details>
+<summary><strong>Experimental parameters</strong> · V13 · 3 groups · 10 modified values (Modes II &amp; III)</summary>
+
+These high-speed experimental overrides come from [Params-20261226-230120-V13.txt](Parameters/Params-20261226-230120-V13.txt). All unlisted parameters remain identical to V12.
+
+- **Scope**: Mode II (Single Loop / Loop1) and Mode III (Figure Eight / Loop2).
+- **Sensitivity**: Battery level (voltage) and initial placement significantly affect Mode III performance.
+  - Medium-to-low battery voltage can cause loss of balance during motion.
+  - Initial placement strongly affects the probability of losing the line when entering arcs.
+- **Known Issues**:
+  - Both Mode II and Mode III may fail to trigger the audio-visual cue at the finish line and are prone to spinning in place and losing the line.
+  - Mode III is highly prone to sliding off the track and losing the line.
+- **Mitigation**: Reduce the target speed.
+
+### 12 · PID / Yaw Rate
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 30 | Yaw Rate Feed Forward | 11.750 | %/(rad/s) | 0.1 | Differential duty added per unit of target yaw rate |
+
+### 14 · Modes / Single Loop (Loop1)
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 33 | Straight | 0.700 | m/s | 0.01 | Target speed on straights |
+| 34 | Arc | 0.700 | m/s | 0.01 | Target speed on semicircles |
+| 35 | Goal Decel | 0.700 | m/s² | 0.01 | Deceleration during the final approach |
+| 36 | Brake dist | 1.000 | m | 0.01 | Braking distance before the finish |
+
+### 15 · Modes / Figure Eight (Loop2)
+
+| # | Parameter | Value | Unit | Step | Description |
+| ---: | --- | ---: | --- | ---: | --- |
+| 37 | Straight | 0.930 | m/s | 0.01 | Target speed on diagonals |
+| 38 | Arc | 0.930 | m/s | 0.01 | Target speed on semicircles |
+| 39 | Accel | 1.200 | m/s² | 0.05 | Running acceleration ramp limit |
+| 40 | Corner Decel | 1.500 | m/s² | 0.05 | Braking deceleration envelope before entering arcs |
+| 41 | Goal Decel | 0.750 | m/s² | 0.01 | Deceleration during the final approach |
 
 </details>
 

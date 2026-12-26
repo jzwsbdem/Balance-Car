@@ -100,6 +100,7 @@
                 <option value="9">Modes / Replay</option>
                 <option value="10">Modes / Remote</option>
               </select>
+              <input id="pidExportVer" class="export-ver-input" type="text" maxlength="10" placeholder="V0" title="Export version (e.g. V12 or 12; defaults to V0)" aria-label="Export version" disabled />
               <button id="pidExportBtn" disabled title="Export all parameters as TXT">EXPORT</button>
               <button id="pidImportBtn" disabled title="Import all parameters from TXT and apply to device">IMPORT</button>
               <input id="pidImportFile" type="file" accept=".txt,text/plain" hidden />
@@ -338,13 +339,13 @@
                 </tr>
 
                 <tr class="pid-group-row" data-group-hdr="4"><td colspan="4">14 // MODES / SINGLE LOOP (LOOP1)</td></tr>
-                <tr class="pid-row" data-slot="7" data-loop="4" data-idx="0" data-step="0.01" data-min="0.05" data-max="0.4">
+                <tr class="pid-row" data-slot="7" data-loop="4" data-idx="0" data-step="0.01" data-min="0.05" data-max="1.2">
                   <td>Loop1</td>
                   <td>Straight <span class="param-unit">m/s</span></td>
                   <td><input class="pid-input" type="text" value="0.280" disabled /></td>
                   <td><button class="step-btn" data-dir="-1" disabled>-</button> <button class="step-btn" data-dir="1" disabled>+</button></td>
                 </tr>
-                <tr class="pid-row" data-slot="8" data-loop="4" data-idx="1" data-step="0.01" data-min="0.05" data-max="0.4">
+                <tr class="pid-row" data-slot="8" data-loop="4" data-idx="1" data-step="0.01" data-min="0.05" data-max="1.2">
                   <td>Loop1</td>
                   <td>Arc <span class="param-unit">m/s</span></td>
                   <td><input class="pid-input" type="text" value="0.200" disabled /></td>

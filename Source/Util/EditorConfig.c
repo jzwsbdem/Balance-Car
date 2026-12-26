@@ -407,8 +407,8 @@ static const ParameterInfo pitchItems[] =
 };
 static const ParameterInfo routeItems[] =
 {
-    { "Straight", 0.01f, 0.05f, 0.4f, "m/s" },
-    { "Arc", 0.01f, 0.05f, 0.4f, "m/s" },
+    { "Straight", 0.01f, 0.05f, 1.2f, "m/s" },
+    { "Arc", 0.01f, 0.05f, 1.2f, "m/s" },
     { "Brake dist", 0.01f, 0.0f, FLT_MAX, "m" }
 };
 static const ParameterInfo loop2RouteItems[] =

@@ -101,7 +101,9 @@
     get("group").disabled = editorBusy;
     get("apply").disabled = !online || editorBusy || !GroupDrafts().length;
     get("save").disabled = !online || state.balance !== 0 || editorBusy || drafts.size > 0 || !values.size;
-    get("exportTxt").disabled = editorBusy || !values.size;
+    const exportDisabled = editorBusy || !values.size;
+    get("exportTxt").disabled = exportDisabled;
+    get("exportVer").disabled = exportDisabled;
     get("importTxt").disabled = !online || editorBusy || !values.size;
     for (const input of get("parameters").querySelectorAll("input")) input.disabled = !online || editorBusy || !values.has(Number(input.dataset.slot));
   }
@@ -425,8 +427,11 @@
     const now = new Date();
     const pad = n => String(n).padStart(2, "0");
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-    set("editorStatus", `Exporting ${lines.length} parameters…`);
-    NativeBLE.exportText(`balance-car-params-${stamp}.txt`, `${lines.join("\r\n")}\r\n`);
+    const rawVer = (get("exportVer").value || "").trim();
+    const cleanVer = rawVer.replace(/^[vV]+/, "").replace(/[^0-9A-Za-z._-]/g, "");
+    const fileName = `Params-${stamp}-V${cleanVer || "0"}.txt`;
+    set("editorStatus", `Exporting ${lines.length} parameters (${fileName})…`);
+    NativeBLE.exportText(fileName, `${lines.join("\r\n")}\r\n`);
   }
 
   async function ImportAll(text) {

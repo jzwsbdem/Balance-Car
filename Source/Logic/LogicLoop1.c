@@ -22,6 +22,7 @@
 
 #define LOOP1_ENTRY_SLOWDOWN_M 0.20f
 #define LOOP1_ENTRY_OFFSET_M 0.075f
+#define LOOP1_ENTRY_MIN_DIST (TRACK_STRAIGHT_LENGTH_M - 0.25f)
 #define LOOP1_EXIT_EARLY_M 0.156637f
 #define LOOP1_EXIT_LATE_M 0.193363f
 #define LOOP1_EXIT_EARLY_DEG 15.0f
@@ -149,8 +150,8 @@ uint8_t LogicLoop1SetRoute(const LogicLoop1Route* config)
 {
     if (!config)
         return 0;
-    if (!isfinite(config->straightSpeed) || config->straightSpeed < 0.05f || config->straightSpeed > 0.4f ||
-        !isfinite(config->arcSpeed) || config->arcSpeed < 0.05f || config->arcSpeed > 0.4f ||
+    if (!isfinite(config->straightSpeed) || config->straightSpeed < 0.05f || config->straightSpeed > 1.2f ||
+        !isfinite(config->arcSpeed) || config->arcSpeed < 0.05f || config->arcSpeed > 1.2f ||
         !isfinite(config->brakeMargin) || config->brakeMargin < 0.0f ||
         !isfinite(config->goalDecel) || config->goalDecel < 0.01f)
         return 0;
@@ -409,12 +410,14 @@ void LogicLoop1Task()
                 isEntryArmed = 1;
                 lineFrames = 0;
             }
-            else if (isEntryArmed)
+            else if (isEntryArmed && dist >= LOOP1_ENTRY_MIN_DIST)
             {
                 if (!lineFrames)
                     entryLinePosition = input->odometry.position;
                 lineFrames++;
             }
+            else
+                lineFrames = 0;
         }
         if (lineFrames >= LOOP1_LINE_CONFIRM_FRAMES && input->odometry.position - entryLinePosition >= LOOP1_ENTRY_OFFSET_M)
             LogicLoop1EnterSegment(loopData.state == loop1SegAB ? loop1SegBC : loop1SegDA, input, now);

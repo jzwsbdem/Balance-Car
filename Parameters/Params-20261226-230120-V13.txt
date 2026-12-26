@@ -1,0 +1,52 @@
+Global Mid: -2.000
+Global Hold Speed Limit: 0.400
+Global Start Boost: 4.800
+Global Pitch Source: 1.000
+Vehicle Left Diameter: 47.000
+Vehicle Right Diameter: 47.000
+Vehicle Wheel Track: 139.000
+Vehicle Left Counts: 1061.268
+Vehicle Right Counts: 1061.268
+Complementary Tau: 500.000
+LowPass Speed Tau: 35.000
+LowPass Pitch D Tau: 5.000
+Kalman Q Angle: 1.000
+Kalman Q Bias: 1.000
+Kalman R Angle: 1.000
+Mahony Kp: 2.000
+Mahony Ki: 0.050
+Reference Full Error: 2.000
+Reference Max Error: 10.000
+Pitch Kp: -250.000
+Pitch Kd: -14.000
+Speed Kp: -0.850
+Speed Ki: -0.550
+Speed Feed Forward: -80.000
+Position Kp: 0.200
+Yaw Kp: 3.000
+Yaw Rate Kp: 7.500
+Yaw Rate Ki: 3.000
+Yaw Rate Kd: 0.050
+Yaw Rate Feed Forward: 11.750
+Line Kp: 2.200
+Line Kd: 0.150
+Loop1 Straight: 0.700
+Loop1 Arc: 0.700
+Loop1 Goal Decel: 0.700
+Loop1 Brake dist: 1.000
+Loop2 Straight: 0.930
+Loop2 Arc: 0.930
+Loop2 Accel: 1.200
+Loop2 Corner Decel: 1.500
+Loop2 Goal Decel: 0.750
+Loop2 Turn Lead: 0.000
+Loop2 Brake dist: 1.500
+Loop2 Laps: 4.000
+Replay Speed: 0.240
+Replay Lookahead: 0.180
+Replay Brake dist: 0.250
+Remote Max Speed: 0.220
+Remote Max Turn: 3.000
+Remote Accel: 0.150
+Remote Decel: 0.150
+Remote Timeout: 0.500

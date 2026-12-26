@@ -93,7 +93,7 @@ public final class MainActivity extends Activity {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("text/plain");
-        intent.putExtra(Intent.EXTRA_TITLE, (fileName == null || fileName.isEmpty()) ? "balance-car-params.txt" : fileName);
+        intent.putExtra(Intent.EXTRA_TITLE, (fileName == null || fileName.isEmpty()) ? "Params.txt" : fileName);
         try {
             startActivityForResult(intent, 3);
         } catch (Exception error) {

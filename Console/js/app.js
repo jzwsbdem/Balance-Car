@@ -16,6 +16,7 @@
   const pidApplyBtn = document.getElementById("pidApplyBtn");
   const pidSaveBtn = document.getElementById("pidSaveBtn");
   const pidExportBtn = document.getElementById("pidExportBtn");
+  const pidExportVer = document.getElementById("pidExportVer");
   const pidImportBtn = document.getElementById("pidImportBtn");
   const pidImportFile = document.getElementById("pidImportFile");
   const pidSaveStatus = document.getElementById("pidSaveStatus");
@@ -501,7 +502,9 @@
       !pidRows.some((row) => hasParameter(row) && drafts.has(row) && !row.classList.contains("hidden"));
     pidSaveBtn.disabled = !editable || isApplying || isSaving || pidRows.some(row => hasParameter(row) && drafts.has(row));
     pidSaveBtn.title = drafts.size ? "Apply local drafts first" : "Save applied parameters to Flash while stopped";
-    pidExportBtn.disabled = !isPidReady || isApplying || isSaving;
+    const exportDisabled = !isPidReady || isApplying || isSaving;
+    pidExportBtn.disabled = exportDisabled;
+    if (pidExportVer) pidExportVer.disabled = exportDisabled;
     pidImportBtn.disabled = !editable || isApplying || isSaving;
     for (const row of pidRows) {
       const disabled = !editable || isSaving || !hasParameter(row);
@@ -1153,14 +1156,18 @@
     const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
     const blob = new Blob([`${lines.join("\r\n")}\r\n`], { type: "text/plain;charset=utf-8" });
     const url = URL.createObjectURL(blob);
+    const rawVer = (pidExportVer ? pidExportVer.value : "").trim();
+    const cleanVer = rawVer.replace(/^[vV]+/, "").replace(/[^0-9A-Za-z._-]/g, "");
+    const verTag = `V${cleanVer || "0"}`;
+    const fileName = `Params-${stamp}-${verTag}.txt`;
     const linkEl = document.createElement("a");
     linkEl.href = url;
-    linkEl.download = `balance-car-params-${stamp}.txt`;
+    linkEl.download = fileName;
     document.body.appendChild(linkEl);
     linkEl.click();
     linkEl.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    pidSaveStatus.textContent = `Exported ${lines.length} parameters to TXT`;
+    pidSaveStatus.textContent = `Exported ${lines.length} parameters (${fileName})`;
   }
 
   async function importAllParameters(file) {

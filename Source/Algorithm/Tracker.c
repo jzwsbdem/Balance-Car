@@ -1,8 +1,8 @@
 #include "Tracker.h"
 #include "MathUtil.h"
 
-#define TRACKER_DEFAULT_DARK_THRESHOLD 120U
-#define TRACKER_DEFAULT_MIN_CONTRAST 25U
+#define TRACKER_DEFAULT_DARK_THRESHOLD 85U
+#define TRACKER_DEFAULT_MIN_CONTRAST 45U
 #define TRACKER_DEFAULT_LOST_FRAMES 3U
 #define TRACKER_DIGITAL_CONFIDENCE 0.6f
 #define TRACKER_RATE_TAU 0.02f
@@ -112,7 +112,8 @@ uint8_t TrackerUpdate(Tracker* track, const GreyscaleData* input)
         confidence = MathClamp(darkness * 0.6f + contrast * 0.4f, 0.0f, 1.0f);
         isDetected = 1U;
     }
-    else if (track->config.useDigitalFallback && input->digital != 0xFFU)
+    else if (track->config.useDigitalFallback && input->digital != 0xFFU &&
+        (uint8_t)(maxVal - minVal) >= track->config.minContrast)
     {
         activeCount = 0;
         posSum = 0.0f;
